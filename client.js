@@ -77,6 +77,14 @@ window.__ModuleLoader__.load({
 .mrt-badge { display:inline-flex; align-items:center; height:19px; padding:0 7px; border-radius:5px;
   font-size:11px; background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary); }
+.mrt-dropzone { border:1.5px dashed var(--dsw-alias-border-l2); border-radius:10px;
+  background: var(--dsw-alias-bg-layer-1); padding:16px; text-align:center;
+  transition: border-color .15s ease, background .15s ease; }
+.mrt-dropzone-active { border-color: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-bg-layer-2); }
+.mrt-dropzone-inner { display:flex; flex-direction:column; gap:4px; align-items:center; }
+.mrt-dropzone-title { font-size:13px; font-weight:500;
+  color: var(--dsw-alias-label-primary); }
 `;
 
     const ACTION_COLORS = [
@@ -369,6 +377,122 @@ window.__ModuleLoader__.load({
      * Marker management: list, add, edit, delete. Edits go through the same
      * verified pipeline as the agent tool (snapshot + re-parse validation).
      */
+    /**
+     * Drop target: dragging a replay file from Explorer onto the panel hands
+     * the agent-side parser its REAL filesystem path.
+     *
+     * Windows file managers put absolute paths into the drag payload as
+     * text/uri-list (file:///D:/... URIs); we parse them the same way the
+     * dsh-drag-and-drop plugin does — no upload, no copy, path only.
+     */
+    function detectPathPlatform() {
+      const platform = navigator.userAgentData?.platform ?? navigator.platform;
+      return /win/i.test(platform) ? 'windows' : 'posix';
+    }
+
+    function pathFromFileUrl(url, platform) {
+      const pathname = decodeURIComponent(url.pathname);
+      if (platform === 'posix') {
+        return url.host === '' || url.host === 'localhost' ? pathname : undefined;
+      }
+      if (url.host !== '' && url.host !== 'localhost') {
+        return `\\\\${decodeURIComponent(url.host)}${pathname.replaceAll('/', '\\')}`;
+      }
+      const drivePath = /^\/([A-Za-z]:)(\/.*)$/.exec(pathname);
+      if (drivePath === null) return undefined;
+      return `${drivePath[1]}${drivePath[2].replaceAll('/', '\\')}`;
+    }
+
+    function pathsFromUriList(value, platform) {
+      const paths = [];
+      const seen = new Set();
+      for (const line of value.split(/\r?\n/)) {
+        const candidate = line.trim();
+        if (candidate === '' || candidate.startsWith('#')) continue;
+        let url;
+        try { url = new URL(candidate); } catch { continue; }
+        if (url.protocol !== 'file:') continue;
+        const path = pathFromFileUrl(url, platform);
+        if (path === undefined || seen.has(path)) continue;
+        seen.add(path);
+        paths.push(path);
+      }
+      return paths;
+    }
+
+    function pathsFromDrop(dataTransfer, platform) {
+      const uriPaths = pathsFromUriList(dataTransfer.getData('text/uri-list') ?? '', platform);
+      if (uriPaths.length > 0) return uriPaths;
+      return pathsFromUriList(dataTransfer.getData('text/plain') ?? '', platform);
+    }
+
+    const REPLAY_EXTENSIONS = ['.zip', '.flashback', '.mcpr'];
+
+    function isReplayFile(path) {
+      const lower = path.toLowerCase();
+      return REPLAY_EXTENSIONS.some((ext) => lower.endsWith(ext));
+    }
+
+    function DropZone({ onOpen, busy }) {
+      const [dragging, setDragging] = React.useState(false);
+      const [error, setError] = React.useState('');
+      const depth = React.useRef(0);
+
+      function handleDragEnter(event) {
+        event.preventDefault();
+        depth.current += 1;
+        setDragging(true);
+      }
+
+      function handleDragOver(event) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+      }
+
+      function handleDragLeave(event) {
+        event.preventDefault();
+        depth.current -= 1;
+        if (depth.current <= 0) { depth.current = 0; setDragging(false); }
+      }
+
+      function handleDrop(event) {
+        event.preventDefault();
+        depth.current = 0;
+        setDragging(false);
+        setError('');
+        const platform = detectPathPlatform();
+        const paths = pathsFromDrop(event.dataTransfer, platform);
+        if (paths.length === 0) {
+          setError('未识别到文件路径——请从资源管理器拖入（浏览器内下载文件没有磁盘路径）');
+          return;
+        }
+        const replays = paths.filter(isReplayFile);
+        const rejected = paths.length - replays.length;
+        if (replays.length === 0) {
+          setError(`不是回放文件（支持 ${REPLAY_EXTENSIONS.join(' / ')}）`);
+          return;
+        }
+        if (rejected > 0) setError(`已跳过 ${rejected} 个非回放文件`);
+        replays.forEach((path) => onOpen(path));
+      }
+
+      return h('div', {
+        className: 'mrt-dropzone' + (dragging ? ' mrt-dropzone-active' : ''),
+        onDragEnter: handleDragEnter,
+        onDragOver: handleDragOver,
+        onDragLeave: handleDragLeave,
+        onDrop: handleDrop,
+      },
+        h('div', { className: 'mrt-dropzone-inner' },
+          dragging
+            ? h('span', { className: 'mrt-dropzone-title' }, '松开以解析回放文件')
+            : h('span', { className: 'mrt-dropzone-title' }, '把回放文件拖到这里'),
+          h('span', { className: 'mrt-note' },
+            '支持 .zip / .flashback / .mcpr · 直接使用磁盘路径，不复制文件'),
+          busy ? h('span', { className: 'mrt-note' }, '解析中…') : null),
+        error ? h('div', { className: 'mrt-err', style: { marginTop: '6px' } }, error) : null);
+    }
+
     function MarkerPanel({ analysis, api, onChanged }) {
       const meta = analysis.metadata ?? {};
       const markers = meta.markers ?? {};
@@ -623,6 +747,8 @@ window.__ModuleLoader__.load({
         h('div', { className: 'mrt-note' },
           '支持 Flashback (.zip / .flashback) 与 ReplayMod (.mcpr)。'
           + '解析结果为结构级：容器条目、元数据、分块 tick 与动作直方图。'),
+
+        h(DropZone, { onOpen: open, busy }),
 
         error ? h('div', { className: 'mrt-err' }, error) : null,
 

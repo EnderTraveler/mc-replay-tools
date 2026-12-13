@@ -160,7 +160,7 @@ lib/trim.js     裁剪引擎：chunk 对齐计划 + marker 重映射 + metadata 
 - [x] chunk 对齐无损裁剪（含 marker 重映射）
 - [x] Web 面板：时间轴拖选 / 预演 / 导出
 - [x] marker 增删改（写前 .agent-backup 快照 + 写后重解析验证，支持原地编辑与回退）
-- [ ] 拖拽导入 .zip / .mcpr 到面板
+- [x] 拖拽导入 .zip / .mcpr 到面板（uri-list 解析真实磁盘路径，不复制文件）
 - [ ] MP4 导出（计划走"插件编排 + 游戏内 Flashback 渲染"路线，需要游戏侧配合）
 - [ ] ReplayMod (.mcpr) 裁剪（需逐包重写时间轴，工程量大）
 - [ ] 协议级解析（聊天、实体位置等字段级内容，需各版本协议表）
