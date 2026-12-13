@@ -1,0 +1,337 @@
+/**
+ * Host half of MC Replay Tools.
+ *
+ * Provides:
+ *   - agent tools for locating and inspecting replay files
+ *   - a small REST surface the Web panel reads
+ */
+
+import { existsSync, statSync, readdirSync } from 'node:fs';
+import { join, extname, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { analyzeReplay, inspectChunk, REPLAY_KIND } from './lib/replay.js';
+
+export const name = 'mc-replay-tools';
+export const inject = ['tools', 'webServer'];
+
+/** Extensions treated as replay archives. */
+const REPLAY_EXTENSIONS = new Set(['.zip', '.flashback', '.mcpr']);
+
+/** Cache of analyzed replays, keyed by path + mtime + size + scan depth. */
+const analysisCache = new Map();
+const CACHE_LIMIT = 8;
+
+function cacheKey(path, options) {
+  const stat = statSync(path);
+  const scanChunks = options.scanChunks !== false ? 'full' : 'fast';
+  return `${path}::${stat.mtimeMs}::${stat.size}::${scanChunks}`;
+}
+
+/** Analyze a replay, reusing a cached result when the file is unchanged. */
+export function analyzeCached(path, options = {}) {
+  const key = cacheKey(path, options);
+  const cached = analysisCache.get(key);
+  if (cached) return cached;
+  const result = analyzeReplay(path, options);
+  if (analysisCache.size >= CACHE_LIMIT) {
+    analysisCache.delete(analysisCache.keys().next().value);
+  }
+  analysisCache.set(key, result);
+  return result;
+}
+
+/** Candidate roots that commonly hold replays. */
+export function defaultReplayRoots() {
+  const roots = [];
+  const push = (value) => {
+    if (value && existsSync(value) && !roots.includes(value)) roots.push(value);
+  };
+  push(process.env.MC_REPLAY_DIR);
+
+  // Replays live either beside the launcher's .minecraft or, when each instance
+  // keeps its own game directory, under versions/<name>/.
+  const gameDirs = [
+    join(homedir(), 'AppData', 'Roaming', '.minecraft'),
+    ...['D:', 'C:', 'E:', 'F:'].map((drive) => join(drive, 'mc', '.minecraft')),
+    ...['D:', 'C:', 'E:', 'F:'].map((drive) => join(drive, '.minecraft')),
+  ];
+  for (const gameDir of gameDirs) {
+    push(join(gameDir, 'flashback', 'replays'));
+    push(join(gameDir, 'replay_recordings'));
+    const versionsDir = join(gameDir, 'versions');
+    if (!existsSync(versionsDir)) continue;
+    let versions = [];
+    try {
+      versions = readdirSync(versionsDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name);
+    } catch {
+      continue;
+    }
+    for (const version of versions) {
+      push(join(versionsDir, version, 'flashback', 'replays'));
+      push(join(versionsDir, version, 'replay_recordings'));
+    }
+  }
+  return roots;
+}
+
+/** Find replay archives under the given roots. */
+export function findReplays(options = {}) {
+  const { roots = defaultReplayRoots(), maxDepth = 5, limit = 50, query = '' } = options;
+  const found = [];
+  const needle = query.trim().toLowerCase();
+
+  const walk = (dir, depth) => {
+    if (found.length >= limit || depth > maxDepth) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (found.length >= limit) return;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, depth + 1);
+        continue;
+      }
+      if (!REPLAY_EXTENSIONS.has(extname(entry.name).toLowerCase())) continue;
+      if (needle && !full.toLowerCase().includes(needle)) continue;
+      try {
+        const stat = statSync(full);
+        found.push({
+          path: full,
+          name: entry.name,
+          sizeBytes: stat.size,
+          modified: new Date(stat.mtimeMs).toISOString(),
+        });
+      } catch {
+        /* unreadable entry: skip */
+      }
+    }
+  };
+
+  for (const root of roots) walk(root, 0);
+  found.sort((a, b) => b.modified.localeCompare(a.modified));
+  return { roots, found: found.slice(0, limit), truncated: found.length >= limit };
+}
+
+/** Render a compact text report the agent can read directly. */
+export function formatSummary(analysis) {
+  const lines = [];
+  const meta = analysis.metadata ?? {};
+
+  if (analysis.kind === REPLAY_KIND.FLASHBACK) {
+    lines.push(`Flashback replay: ${analysis.fileName}`);
+    lines.push(`  name        ${meta.name ?? '?'}`);
+    lines.push(`  world       ${meta.worldName ?? '?'}`);
+    lines.push(`  version     MC ${meta.versionString ?? '?'} (data ${meta.dataVersion ?? '?'}, protocol ${meta.protocolVersion ?? '?'})`);
+    lines.push(`  duration    ${meta.totalTicks} ticks = ${meta.durationSeconds.toFixed(1)}s (${(meta.durationSeconds / 60).toFixed(1)} min)`);
+    lines.push(`  mods        ${meta.modCount}`);
+    lines.push(`  icon        ${analysis.hasIcon ? 'yes' : 'no'}   block cache ${analysis.hasBlockCache ? 'yes' : 'no'}`);
+    const markerTicks = Object.keys(meta.markers ?? {});
+    lines.push(`  markers     ${markerTicks.length}`);
+    for (const tick of markerTicks.slice(0, 10)) {
+      const marker = meta.markers[tick];
+      const label = marker?.name ?? marker?.label ?? JSON.stringify(marker);
+      lines.push(`    @${tick} (${(Number(tick) / 20).toFixed(2)}s) ${label}`);
+    }
+    lines.push(`  chunks      ${analysis.chunks.length}`);
+    for (const chunk of analysis.chunks) {
+      if (!chunk.ok) {
+        lines.push(`    ${chunk.name}  FAILED: ${chunk.error}`);
+        continue;
+      }
+      const top = Object.entries(chunk.histogram).slice(0, 4)
+        .map(([k, v]) => `${k}=${v}`).join(' ');
+      lines.push(
+        `    ${chunk.name}  ticks=${chunk.ticks} actions=${chunk.actionCount} snapshot=${chunk.snapshotSize}B  [${top}]`,
+      );
+    }
+    return lines.join('\n');
+  }
+
+  if (analysis.kind === REPLAY_KIND.REPLAYMOD) {
+    lines.push(`ReplayMod replay: ${analysis.fileName}`);
+    lines.push(`  server      ${meta.serverName ?? (meta.singleplayer ? 'singleplayer' : '?')}`);
+    lines.push(`  version     MC ${meta.mcversion ?? '?'} (protocol ${meta.protocol ?? '?'})`);
+    lines.push(`  duration    ${meta.durationMs} ms (${meta.durationSeconds.toFixed(1)}s)`);
+    lines.push(`  format      ${meta.fileFormat ?? '?'} v${meta.fileFormatVersion ?? '?'}`);
+    lines.push(`  players     ${(meta.players ?? []).length}   markers ${(meta.markers ?? []).length}`);
+    if (analysis.packets) {
+      lines.push(
+        `  packets     ${analysis.packets.packetCount} (avg payload ${analysis.packets.averagePayload}B, t=${analysis.packets.firstTimestamp}..${analysis.packets.lastTimestamp})`,
+      );
+    }
+    return lines.join('\n');
+  }
+
+  lines.push(`Unrecognized archive: ${analysis.fileName}`);
+  lines.push(`  ${analysis.error ?? 'unknown error'}`);
+  return lines.join('\n');
+}
+
+const textOutput = (fn) => ({
+  schema: { type: 'object', additionalProperties: true },
+  render: (_args, value) => [{ type: 'text', text: fn(value) }],
+});
+
+export function apply(ctx) {
+  // ── Agent tools ────────────────────────────────────────────────────────
+  ctx.effect(() => ctx.tools.register({
+    name: 'mc_replay_find',
+    description:
+      'Find Minecraft replay files (Flashback .zip/.flashback, ReplayMod .mcpr) on this machine. '
+      + 'Searches common launcher replay directories by default, newest first.',
+    parameters: {
+      roots: {
+        type: 'string',
+        description:
+          'Extra directories to search, separated by semicolons. Omit to use the common Minecraft replay locations.',
+      },
+      query: { type: 'string', description: 'Only keep paths containing this substring.' },
+      limit: { type: 'number', description: 'Maximum results, default 20.' },
+      maxDepth: { type: 'number', description: 'Directory recursion depth, default 5.' },
+    },
+    output: textOutput((value) => value.message),
+    async execute(args = {}) {
+      const extraRoots = typeof args.roots === 'string'
+        ? args.roots.split(';').map((item) => item.trim()).filter(Boolean)
+        : [];
+      const result = findReplays({
+        roots: extraRoots.length > 0 ? extraRoots : undefined,
+        query: typeof args.query === 'string' ? args.query : '',
+        limit: Number.isFinite(args.limit) ? Math.max(1, Math.min(200, args.limit)) : 20,
+        maxDepth: Number.isFinite(args.maxDepth) ? Math.max(1, Math.min(12, args.maxDepth)) : 5,
+      });
+      if (result.found.length === 0) {
+        return {
+          count: 0,
+          roots: result.roots,
+          message: `No replay files found.\nSearched: ${result.roots.join(', ') || '(no known roots exist)'}`,
+        };
+      }
+      const lines = result.found.map(
+        (item) => `${(item.sizeBytes / 1024 / 1024).toFixed(1)}MB  ${item.modified}  ${item.path}`,
+      );
+      return {
+        count: result.found.length,
+        roots: result.roots,
+        files: result.found,
+        message: `${result.found.length} replay file(s):\n${lines.join('\n')}`,
+      };
+    },
+  }), 'mc-replay-tools.find');
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'mc_replay_inspect',
+    description:
+      'Inspect one Minecraft replay file: container entries, metadata, and (for Flashback) per-chunk '
+      + 'tick counts, snapshot size, and action histograms. Use this before editing anything.',
+    parameters: {
+      path: { type: 'string', required: true, description: 'Absolute path to the replay archive.' },
+      scanChunks: {
+        type: 'boolean',
+        description: 'Parse every chunk of a Flashback replay (default true). Set false for a fast container-only read.',
+      },
+    },
+    output: textOutput((value) => value.message),
+    async execute(args = {}) {
+      const path = resolve(String(args.path ?? ''));
+      if (!existsSync(path)) return { ok: false, message: `File not found: ${path}` };
+      try {
+        const analysis = analyzeCached(path, { scanChunks: args.scanChunks !== false });
+        return { ok: true, analysis, message: formatSummary(analysis) };
+      } catch (error) {
+        return { ok: false, message: `Failed to inspect ${path}: ${error.message}` };
+      }
+    },
+  }), 'mc-replay-tools.inspect');
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'mc_replay_chunk',
+    description:
+      'Dump one Flashback chunk: action name table, snapshot size, per-tick action grouping, and byte offsets. '
+      + 'Use this to find where a tick range starts before trimming.',
+    parameters: {
+      path: { type: 'string', required: true, description: 'Absolute path to the Flashback replay archive.' },
+      chunk: { type: 'string', required: true, description: 'Chunk entry name, e.g. c0.flashback.' },
+      maxActions: { type: 'number', description: 'How many leading actions to sample, default 100.' },
+      maxTicks: { type: 'number', description: 'How many sampled ticks to render, default 20.' },
+    },
+    output: textOutput((value) => value.message),
+    async execute(args = {}) {
+      const path = resolve(String(args.path ?? ''));
+      const chunk = String(args.chunk ?? '');
+      if (!existsSync(path)) return { ok: false, message: `File not found: ${path}` };
+      try {
+        const detail = inspectChunk(path, chunk, {
+          maxActions: Number.isFinite(args.maxActions) ? Math.max(1, Math.min(5000, args.maxActions)) : 100,
+          maxTicks: Number.isFinite(args.maxTicks) ? Math.max(1, Math.min(500, args.maxTicks)) : 20,
+        });
+        const lines = [
+          `chunk ${detail.chunk}`,
+          `  magic         ${detail.magic}`,
+          `  action table  ${detail.actions.join(', ')}`,
+          `  snapshot      ${detail.snapshotSize} bytes (${Object.keys(detail.snapshotActions).length} action types)`,
+          `  action stream starts at byte ${detail.actionStart} of ${detail.totalSize}`,
+          `  actions       ${detail.actionCount}   ticks ${detail.ticks}`,
+          `  histogram     ${Object.entries(detail.histogram).map(([k, v]) => `${k}=${v}`).join(' ')}`,
+          '',
+          `sampled ticks (first ${detail.sampleTicks.length}):`,
+        ];
+        for (const tick of detail.sampleTicks) {
+          lines.push(`  t${tick.tick}: ${tick.actions.map((a) => `${a.name}(${a.length})`).join(' ')}`);
+        }
+        return { ok: true, detail, message: lines.join('\n') };
+      } catch (error) {
+        return { ok: false, message: `Failed to read ${chunk}: ${error.message}` };
+      }
+    },
+  }), 'mc-replay-tools.chunk');
+
+  // ── REST surface for the Web panel ─────────────────────────────────────
+  const webServer = ctx.webServer ?? ctx.get('webServer');
+  if (!webServer) return;
+
+  const send = (res, status, body) => {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(body));
+  };
+
+  ctx.effect(() => webServer.register({
+    kind: 'prefix',
+    path: '/api/mc-replay',
+    handler: async (req, res) => {
+      try {
+        const url = new URL(req.url ?? '/', 'http://dsh.local');
+        const route = url.pathname;
+
+        if (req.method === 'GET' && route === '/api/mc-replay/find') {
+          const rootParam = url.searchParams.get('root');
+          const result = findReplays({
+            roots: rootParam ? [rootParam] : undefined,
+            query: url.searchParams.get('q') ?? '',
+            limit: 40,
+          });
+          return send(res, 200, { ok: true, ...result });
+        }
+
+        if (req.method === 'GET' && route === '/api/mc-replay/analyze') {
+          const path = url.searchParams.get('path') ?? '';
+          if (!path || !existsSync(path)) {
+            return send(res, 404, { ok: false, error: `file not found: ${path}` });
+          }
+          const analysis = analyzeCached(path, { scanChunks: url.searchParams.get('fast') !== '1' });
+          return send(res, 200, { ok: true, analysis });
+        }
+
+        return send(res, 404, { ok: false, error: `unknown route ${route}` });
+      } catch (error) {
+        return send(res, 500, { ok: false, error: error.message });
+      }
+    },
+  }), 'mc-replay-tools.routes');
+}

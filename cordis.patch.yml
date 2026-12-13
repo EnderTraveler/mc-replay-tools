@@ -1,0 +1,3 @@
+- insert:
+    - id: mc-replay-tools
+      name: '@local/mc-replay-tools'

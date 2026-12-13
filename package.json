@@ -1,0 +1,40 @@
+{
+  "name": "@local/mc-replay-tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read and inspect Minecraft replay files (Flashback .zip / .flashback, ReplayMod .mcpr) from the agent.",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "locale",
+    "icon.svg",
+    "cordis.patch.yml"
+  ],
+  "meta": {
+    "title": "MC Replay Tools",
+    "description": "Parse and visualize Minecraft Flashback / ReplayMod replay files."
+  },
+  "dsh": {
+    "runtime": "host",
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "slots",
+        "locale"
+      ]
+    }
+  }
+}
