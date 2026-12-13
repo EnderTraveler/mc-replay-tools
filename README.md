@@ -82,10 +82,20 @@ A zip whose packet stream entry is `recording.tmcpr` in current builds and
 table per Minecraft version and is out of scope here; this plugin reports the
 framing (count, first/last timestamp, payload histogram).
 
+Trimming is Flashback-only by design: Flashback chunks carry a full world
+snapshot at their start, so chunk-aligned cuts are lossless and safe. A
+ReplayMod cut would need packet-level retiming (timestamps are absolute), so
+`planFlashbackTrim` rejects `.mcpr` inputs with an explicit error instead of
+producing something the game would choke on.
+
 ### Verified against real recordings
 
 - Flashback 0.50.0 / MC 26.3: 31 chunks, 180,860 ticks (~150 min) — sum of
   per-chunk ticks matches `metadata.total_ticks` exactly.
+- Flashback trim round-trip: cutting ticks 12000–24000 out of that recording
+  yields a 23 MB archive (16% of the 141.7 MB source) that re-parses to
+  exactly 2 chunks / 12,000 ticks; markers inside the range are re-based to
+  the new timeline, markers outside are dropped.
 - ReplayMod v1.20.4-2.6.20: 1,420 packets, last timestamp equals
   `metaData.duration` exactly.
 
