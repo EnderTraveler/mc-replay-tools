@@ -81,11 +81,16 @@ export function defaultReplayRoots() {
 /** Find replay archives under the given roots. */
 export function findReplays(options = {}) {
   const { roots = defaultReplayRoots(), maxDepth = 5, limit = 50, query = '' } = options;
+  // Walk EVERYTHING first, sort by recency, then apply the limit.
+  // Trimming during the walk would silently favor directories that happen to
+  // come first in the roots list — the newest file in a later root would
+  // vanish from the results (real bug: the 141.7 MB newest replay was
+  // missing at limit 20/40/60 because 1.21.11 roots fill the quota first).
   const found = [];
   const needle = query.trim().toLowerCase();
 
   const walk = (dir, depth) => {
-    if (found.length >= limit || depth > maxDepth) return;
+    if (depth > maxDepth) return;
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -93,7 +98,6 @@ export function findReplays(options = {}) {
       return;
     }
     for (const entry of entries) {
-      if (found.length >= limit) return;
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(full, depth + 1);
@@ -117,7 +121,7 @@ export function findReplays(options = {}) {
 
   for (const root of roots) walk(root, 0);
   found.sort((a, b) => b.modified.localeCompare(a.modified));
-  return { roots, found: found.slice(0, limit), truncated: found.length >= limit };
+  return { roots, found: found.slice(0, limit), truncated: found.length > limit };
 }
 
 /** Render a compact text report the agent can read directly. */
