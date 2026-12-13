@@ -43,7 +43,7 @@ directly from your DeepSeek Harness agent, with zero dependencies.
 | 解析 / 统计 | ✅ 动作级 | ✅ 容器 + 包帧 |
 | 找到文件 | ✅ | ✅ |
 | 无损裁剪 | ✅ | 🚧 计划中 |
-| marker 编辑 | 🚧 计划中 | 🚧 计划中 |
+| marker 编辑 | ✅ | 🚧 计划中 |
 | MP4 导出 | 🚧 计划中（需游戏渲染配合） | 🚧 计划中 |
 
 ## 快速开始
@@ -159,7 +159,7 @@ lib/trim.js     裁剪引擎：chunk 对齐计划 + marker 重映射 + metadata 
 - [x] ReplayMod 容器 + 包帧扫描
 - [x] chunk 对齐无损裁剪（含 marker 重映射）
 - [x] Web 面板：时间轴拖选 / 预演 / 导出
-- [ ] marker 增删改（数据结构已支持读取）
+- [x] marker 增删改（写前 .agent-backup 快照 + 写后重解析验证，支持原地编辑与回退）
 - [ ] 拖拽导入 .zip / .mcpr 到面板
 - [ ] MP4 导出（计划走"插件编排 + 游戏内 Flashback 渲染"路线，需要游戏侧配合）
 - [ ] ReplayMod (.mcpr) 裁剪（需逐包重写时间轴，工程量大）

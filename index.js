@@ -11,6 +11,7 @@ import { join, extname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { analyzeReplay, inspectChunk, REPLAY_KIND } from './lib/replay.js';
 import { planFlashbackTrim, trimFlashback } from './lib/trim.js';
+import { editMarkers } from './lib/markers.js';
 import { registerReplaySkill } from './lib/skill.js';
 
 export const name = 'mc-replay-tools';
@@ -366,6 +367,54 @@ export function apply(ctx) {
     },
   }), 'mc-replay-tools.trim');
 
+  ctx.effect(() => ctx.tools.register({
+    name: 'mc_replay_marker',
+    description:
+      'Add, change, or delete markers in a Flashback replay. Marker = {description, colour} '
+      + 'keyed by tick. Edits are verified by re-parsing before they are applied; an in-place '
+      + 'edit keeps a .agent-backup copy of the original for rollback.',
+    parameters: {
+      path: { type: 'string', required: true, description: 'Absolute path to the Flashback replay archive.' },
+      set: {
+        type: 'string',
+        description:
+          'JSON array of markers to add/overwrite: [{"tick":5000,"description":"fight starts","colour":16711680}]. '
+          + 'colour is optional (default 0xff0000) and must be an integer 0..0xffffff.',
+      },
+      delete: { type: 'string', description: 'JSON array of ticks to remove, e.g. [198, 278].' },
+      output: {
+        type: 'string',
+        description: 'Write the result to this path instead of editing in place. Omit for in-place (keeps a backup).',
+      },
+    },
+    output: textOutput((value) => value.message),
+    async execute(args = {}) {
+      const path = resolve(String(args.path ?? ''));
+      if (!existsSync(path)) return { ok: false, message: `File not found: ${path}` };
+      let ops = {};
+      try {
+        if (typeof args.set === 'string' && args.set.trim()) ops.set = JSON.parse(args.set);
+        if (typeof args.delete === 'string' && args.delete.trim()) ops.delete = JSON.parse(args.delete);
+      } catch (error) {
+        return { ok: false, message: `Invalid JSON in set/delete: ${error.message}` };
+      }
+      if (typeof args.output === 'string' && args.output.trim()) ops.output = resolve(args.output.trim());
+      try {
+        const result = editMarkers(path, ops);
+        const lines = [
+          `Markers updated: ${result.markersBefore} -> ${result.markers}`,
+          `  set:    ${result.applied.set.map(s => `tick ${s.tick}${s.replaced ? ' (overwritten)' : ' (new)'}`).join(', ') || 'none'}`,
+          `  delete: ${result.applied.delete.join(', ') || 'none'}`,
+          `  output: ${result.output}`,
+        ];
+        if (result.backup) lines.push(`  backup: ${result.backup} (delete it once you have verified in game)`);
+        return { ok: true, result, message: lines.join('\n') };
+      } catch (error) {
+        return { ok: false, message: `Marker edit failed: ${error.message}` };
+      }
+    },
+  }), 'mc-replay-tools.marker');
+
   // ── REST surface for the Web panel ─────────────────────────────────────
   const webServer = ctx.webServer ?? ctx.get('webServer');
   if (!webServer) return;
@@ -434,6 +483,21 @@ export function apply(ctx) {
             ok: true,
             result: { ...result, newMetadata: undefined, plan: undefined },
           });
+        }
+
+        // Marker editing: POST body { path, set:[{tick,description,colour?}], delete:[tick], output? }.
+        if (req.method === 'POST' && route === '/api/mc-replay/markers') {
+          const body = await readJsonBody(req, 1024 * 1024);
+          const path = String(body.path ?? '');
+          if (!path || !existsSync(path)) {
+            return send(res, 404, { ok: false, error: `file not found: ${path}` });
+          }
+          const ops = {};
+          if (Array.isArray(body.set)) ops.set = body.set;
+          if (Array.isArray(body.delete)) ops.delete = body.delete;
+          if (typeof body.output === 'string' && body.output.trim()) ops.output = body.output.trim();
+          const result = editMarkers(path, ops);
+          return send(res, 200, { ok: true, result });
         }
 
         return send(res, 404, { ok: false, error: `unknown route ${route}` });

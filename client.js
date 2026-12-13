@@ -56,8 +56,14 @@ window.__ModuleLoader__.load({
   display:flex; align-items:center; justify-content:center; font-size:10px;
   color: var(--dsw-alias-label-secondary); overflow:hidden; }
 .mrt-chunk:hover { background: var(--dsw-alias-brand-primary); color:#fff; }
+.mrt-chunk-kept { background: var(--dsw-alias-brand-primary); color:#fff; opacity:.85; }
+.mrt-selection { position:absolute; top:0; bottom:0; pointer-events:none;
+  border:1px dashed var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent); }
 .mrt-mark { position:absolute; top:0; bottom:0; width:2px;
   background: var(--dsw-alias-state-warn-primary); }
+.mrt-ok { font-size:12px; color: var(--dsw-alias-state-success-primary); line-height:1.6;
+  margin-top:8px; word-break:break-all; }
 .mrt-table { width:100%; border-collapse:collapse; font-size:12px; }
 .mrt-table th { text-align:left; font-weight:500; font-size:11px; padding:5px 8px;
   color: var(--dsw-alias-label-secondary); border-bottom:1px solid var(--dsw-alias-border-l1); }
@@ -112,6 +118,28 @@ window.__ModuleLoader__.load({
         },
         async analyze(path) {
           const res = await fetch(`/api/mc-replay/analyze?path=${encodeURIComponent(path)}`);
+          return readJson(res);
+        },
+        async trimPlan(path, fromTick, toTick) {
+          const res = await fetch(
+            `/api/mc-replay/trim-plan?path=${encodeURIComponent(path)}&from=${fromTick}&to=${toTick}`,
+          );
+          return readJson(res);
+        },
+        async trim(path, fromTick, toTick) {
+          const res = await fetch('/api/mc-replay/trim', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ path, fromTick, toTick }),
+          });
+          return readJson(res);
+        },
+        async editMarkers(path, set, del) {
+          const res = await fetch('/api/mc-replay/markers', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ path, set, delete: del }),
+          });
           return readJson(res);
         },
       }), []);
@@ -176,41 +204,262 @@ window.__ModuleLoader__.load({
             `${key} ${((count / sum) * 100).toFixed(1)}%`))));
     }
 
-    function ChunkTimeline({ chunks, totalTicks, markers }) {
-      if (chunks.length === 0) return null;
+    /**
+     * Chunk timeline with an interactive trim range.
+     *
+     * Drag selects a range in one gesture: mousedown starts it, moving extends
+     * it, mouseup snaps both ends outward to whole chunks (the safe cut points,
+     * since each chunk starts with a full world snapshot). Clicking a chunk
+     * selects exactly that chunk.
+     */
+    function TrimTimeline({ chunks, totalTicks, markers, selection, onSelection }) {
       const total = totalTicks > 0
         ? totalTicks
         : chunks.reduce((acc, c) => acc + (c.ticks ?? c.declaredDuration ?? 0), 0);
-      if (total <= 0) return null;
+      const trackRef = React.useRef(null);
+      const dragging = React.useRef(null);
 
       let offset = 0;
       const segments = chunks.map((chunk) => {
         const span = chunk.ticks ?? chunk.declaredDuration ?? 0;
-        const left = (offset / total) * 100;
-        const width = (span / total) * 100;
+        const seg = { chunk, start: offset, end: offset + span, left: (offset / total) * 100, width: (span / total) * 100 };
         offset += span;
-        return { chunk, left, width, span };
+        return seg;
       });
 
       const markerTicks = Object.keys(markers ?? {}).map(Number).filter(Number.isFinite);
+      const sel = selection && selection.to > selection.from ? selection : null;
+
+      function tickAt(event) {
+        const rect = trackRef.current.getBoundingClientRect();
+        const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+        return Math.round(ratio * total);
+      }
+
+      function chunkIndexAt(tick) {
+        const index = segments.findIndex((seg) => tick >= seg.start && tick < seg.end);
+        return index >= 0 ? index : segments.length - 1;
+      }
+
+      function onPointerDown(event) {
+        event.preventDefault();
+        const tick = tickAt(event);
+        const index = chunkIndexAt(tick);
+        dragging.current = { anchor: index };
+        onSelection({ from: segments[index].start, to: segments[index].end });
+        const move = (moveEvent) => {
+          const current = chunkIndexAt(tickAt(moveEvent));
+          const lo = Math.min(dragging.current.anchor, current);
+          const hi = Math.max(dragging.current.anchor, current);
+          onSelection({ from: segments[lo].start, to: segments[hi].end });
+        };
+        const up = () => {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          dragging.current = null;
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+      }
 
       return h('div', null,
-        h('div', { className: 'mrt-timeline' },
-          segments.map(({ chunk, left, width }) => h('div', {
-            key: chunk.name,
-            className: 'mrt-chunk',
-            style: { left: `${left}%`, width: `${Math.max(width, 0.2)}%` },
-            title: `${chunk.name}: ${chunk.ticks ?? chunk.declaredDuration} ticks, `
-              + `${formatBytes(chunk.size)}`,
-          }, width > 4 ? chunk.name.replace('.flashback', '') : '')),
+        h('div', {
+          ref: trackRef,
+          className: 'mrt-timeline' + (sel ? ' mrt-timeline-selecting' : ''),
+          onPointerDown: onPointerDown,
+          style: { cursor: 'crosshair', userSelect: 'none', touchAction: 'none' },
+        },
+          segments.map(({ chunk, left, width, start, end }) => {
+            const inside = sel && end > sel.from && start < sel.to;
+            return h('div', {
+              key: chunk.name,
+              className: 'mrt-chunk' + (inside ? ' mrt-chunk-kept' : ''),
+              style: { left: `${left}%`, width: `${Math.max(width, 0.2)}%` },
+              title: `${chunk.name}: ${start}–${end} ticks (${formatDuration((end - start) / 20)}) · ${formatBytes(chunk.size)}`,
+            }, width > 4 ? chunk.name.replace('.flashback', '') : '');
+          }),
+          sel ? h('div', {
+            className: 'mrt-selection',
+            style: {
+              left: `${(sel.from / total) * 100}%`,
+              width: `${((sel.to - sel.from) / total) * 100}%`,
+            },
+          }) : null,
           markerTicks.map((tick) => h('div', {
             key: `m${tick}`,
             className: 'mrt-mark',
             style: { left: `${(tick / total) * 100}%` },
             title: `marker @${tick}`,
           }))),
-        h('div', { className: 'mrt-note', style: { marginTop: '6px' } },
-          `${chunks.length} chunk(s) · ${total} ticks · ${formatDuration(total / 20)}`));
+        h('div', { className: 'mrt-note', style: { marginTop: '6px', display: 'flex', gap: '12px', flexWrap: 'wrap' } },
+          h('span', null, `${chunks.length} chunk(s) · ${total} ticks · ${formatDuration(total / 20)}`),
+          sel
+            ? h('span', { style: { color: 'var(--dsw-alias-brand-primary)', fontWeight: 500 } },
+              `已选 ${sel.from}–${sel.to} (${formatDuration((sel.to - sel.from) / 20)})`)
+            : h('span', null, '在时间轴上拖动选择要保留的区间'))); 
+    }
+
+    function TrimPanel({ analysis, api }) {
+      const meta = analysis.metadata ?? {};
+      const [selection, setSelection] = React.useState(null);
+      const [plan, setPlan] = React.useState(null);
+      const [busy, setBusy] = React.useState(false);
+      const [message, setMessage] = React.useState('');
+      const [error, setError] = React.useState('');
+
+      const refreshPlan = React.useCallback(async (sel) => {
+        if (!sel || sel.to <= sel.from) { setPlan(null); return; }
+        setBusy(true); setError(''); setMessage('');
+        try {
+          const result = await api.trimPlan(analysis.path, sel.from, sel.to);
+          if (!result.ok) throw new Error(result.error ?? 'plan failed');
+          setPlan(result.plan);
+        } catch (err) {
+          setPlan(null);
+          setError(String(err.message ?? err));
+        } finally {
+          setBusy(false);
+        }
+      }, [api, analysis.path]);
+
+      const doTrim = React.useCallback(async () => {
+        if (!selection) return;
+        setBusy(true); setError(''); setMessage('');
+        try {
+          const result = await api.trim(analysis.path, selection.from, selection.to);
+          if (!result.ok) throw new Error(result.error ?? 'trim failed');
+          const r = result.result;
+          setMessage(`已导出 ${r.outputName}：${formatBytes(r.outputBytes)}`
+            + `（原 ${formatBytes(r.sourceBytes)}，x${r.ratio.toFixed(2)}）· ${r.keptChunks.length} chunks · ${(r.durationSeconds / 60).toFixed(1)} 分钟`);
+        } catch (err) {
+          setError(String(err.message ?? err));
+        } finally {
+          setBusy(false);
+        }
+      }, [api, analysis.path, selection]);
+
+      return h('div', { className: 'mrt-card' },
+        h('div', { className: 'mrt-note', style: { marginBottom: '8px' } }, '剪辑（按 chunk 边界对齐，整段无损）'),
+        h(TrimTimeline, {
+          chunks: analysis.chunks,
+          totalTicks: meta.totalTicks,
+          markers: meta.markers,
+          selection,
+          onSelection: (sel) => { setSelection(sel); refreshPlan(sel); },
+        }),
+        plan ? h('div', { className: 'mrt-note', style: { marginTop: '8px' } },
+          `预演：保留 ${plan.keptChunks.length} 个 chunk（${plan.actual.fromTick}–${plan.actual.toTick}`
+          + `，${(plan.durationSeconds / 60).toFixed(1)} 分钟），裁掉头 ${plan.droppedHead} / 尾 ${plan.droppedTail} ticks，`
+          + `约 ${(plan.estimatedBytes / 1024 / 1024).toFixed(1)} MB`) : null,
+        h('div', { className: 'mrt-head', style: { marginTop: '10px' } },
+          h('button', {
+            type: 'button',
+            className: 'mrt-btn mrt-btn-primary',
+            disabled: !plan || busy,
+            onClick: doTrim,
+          }, busy ? '处理中…' : '导出裁剪副本'),
+          plan && plan.snapped
+            ? h('span', { className: 'mrt-note' }, '边界已自动对齐到 chunk 起点')
+            : null),
+        message ? h('div', { className: 'mrt-ok' }, message) : null,
+        error ? h('div', { className: 'mrt-err' }, error) : null);
+    }
+
+    /**
+     * Marker management: list, add, edit, delete. Edits go through the same
+     * verified pipeline as the agent tool (snapshot + re-parse validation).
+     */
+    function MarkerPanel({ analysis, api, onChanged }) {
+      const meta = analysis.metadata ?? {};
+      const markers = meta.markers ?? {};
+      const total = meta.totalTicks ?? 0;
+      const [newTick, setNewTick] = React.useState('');
+      const [newDesc, setNewDesc] = React.useState('');
+      const [busy, setBusy] = React.useState(false);
+      const [error, setError] = React.useState('');
+      const [note, setNote] = React.useState('');
+
+      const sorted = Object.entries(markers)
+        .map(([tick, marker]) => ({ tick: Number(tick), ...marker }))
+        .sort((a, b) => a.tick - b.tick);
+
+      async function run(ops) {
+        setBusy(true); setError(''); setNote('');
+        try {
+          const result = await api.editMarkers(analysis.path, ops.set ?? [], ops.delete ?? []);
+          if (!result.ok) throw new Error(result.error ?? 'edit failed');
+          setNote(`已保存：${result.result.applied.set.length} 个写入，${result.result.applied.delete.length} 个删除`
+            + (result.result.backup ? '（原文件已备份为 .agent-backup）' : '（新文件）'));
+          onChanged();
+        } catch (err) {
+          setError(String(err.message ?? err));
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      function addMarker() {
+        const tick = Number.parseInt(newTick, 10);
+        if (!Number.isInteger(tick) || tick < 0 || tick > total) {
+          setError(`tick 必须在 0–${total} 之间`);
+          return;
+        }
+        if (!newDesc.trim()) { setError('描述不能为空'); return; }
+        run({ set: [{ tick, description: newDesc.trim() }] });
+        setNewTick(''); setNewDesc('');
+      }
+
+      const colourStyle = (colour) => `#${(colour ?? 0xff0000).toString(16).padStart(6, '0')}`;
+
+      return h('div', { className: 'mrt-card' },
+        h('div', { className: 'mrt-note', style: { marginBottom: '8px' } },
+          `标记（${sorted.length} 个）— 编辑会写入 metadata.json，原地修改自动备份`),
+
+        sorted.length > 0
+          ? h('div', { className: 'mrt-scroll' },
+            h('table', { className: 'mrt-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, 'tick'),
+                h('th', null, '时间'),
+                h('th', null, '描述'),
+                h('th', null, '颜色'),
+                h('th', null, ''))),
+              h('tbody', null,
+                sorted.map((marker) => h('tr', { key: marker.tick },
+                  h('td', { className: 'mrt-mono' }, String(marker.tick)),
+                  h('td', null, formatDuration(marker.tick / 20)),
+                  h('td', null, marker.description ?? '—'),
+                  h('td', null,
+                    h('span', { className: 'mrt-dot', style: { background: colourStyle(marker.colour) } })),
+                  h('td', null,
+                    h('button', {
+                      type: 'button', className: 'mrt-btn', disabled: busy,
+                      onClick: () => run({ delete: [marker.tick] }),
+                    }, '删除')))))))
+          : h('div', { className: 'mrt-empty' }, '此回放没有标记。游戏内按标记键可创建。'),
+
+        h('div', { className: 'mrt-head', style: { marginTop: '10px' } },
+          h('input', {
+            className: 'mrt-input', style: { maxWidth: '110px', flex: '0 0 auto' },
+            placeholder: `tick (0–${total})`,
+            value: newTick,
+            onChange: (e) => setNewTick(e.target.value),
+          }),
+          h('input', {
+            className: 'mrt-input',
+            placeholder: '标记描述…',
+            value: newDesc,
+            onChange: (e) => setNewDesc(e.target.value),
+            onKeyDown: (e) => { if (e.key === 'Enter') addMarker(); },
+          }),
+          h('button', {
+            type: 'button', className: 'mrt-btn mrt-btn-primary',
+            disabled: busy || !newTick || !newDesc.trim(),
+            onClick: addMarker,
+          }, busy ? '保存中…' : '添加标记')),
+
+        note ? h('div', { className: 'mrt-ok' }, note) : null,
+        error ? h('div', { className: 'mrt-err' }, error) : null);
     }
 
     function ChunkTable({ chunks }) {
@@ -237,7 +486,7 @@ window.__ModuleLoader__.load({
                   : `error: ${chunk.error}`))))));
     }
 
-    function ReplayDetail({ analysis }) {
+    function ReplayDetail({ analysis, api, reload }) {
       const meta = analysis.metadata ?? {};
       const isFlashback = analysis.kind === 'flashback';
       return h('div', { className: 'mrt-list' },
@@ -276,13 +525,11 @@ window.__ModuleLoader__.load({
             }))),
 
         isFlashback
-          ? h('div', { className: 'mrt-card' },
-            h('div', { className: 'mrt-note', style: { marginBottom: '8px' } }, '时间轴'),
-            h(ChunkTimeline, {
-              chunks: analysis.chunks,
-              totalTicks: meta.totalTicks,
-              markers: meta.markers,
-            }))
+          ? h(TrimPanel, { analysis, api })
+          : null,
+
+        isFlashback
+          ? h(MarkerPanel, { analysis, api, onChanged: () => reload(analysis.path) })
           : null,
 
         isFlashback && analysis.chunks.some((c) => c.ok)
@@ -414,7 +661,7 @@ window.__ModuleLoader__.load({
           : h('div', { className: 'mrt-empty' },
             busy ? '扫描中…' : '未找到回放文件，可粘贴路径直接解析。'),
 
-        analysis ? h(ReplayDetail, { analysis }) : null);
+        analysis ? h(ReplayDetail, { analysis, api, reload: open }) : null);
     }
 
     return {

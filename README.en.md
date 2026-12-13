@@ -44,7 +44,7 @@ Plus a Web panel: drag-select a range on the timeline, preview the cut, export.
 | Parse / statistics | ✅ action-level | ✅ container + packet framing |
 | Find files | ✅ | ✅ |
 | Lossless trim | ✅ | 🚧 planned |
-| Marker editing | 🚧 planned | 🚧 planned |
+| Marker editing | ✅ | 🚧 planned |
 | MP4 export | 🚧 planned (needs in-game rendering) | 🚧 planned |
 
 ## Quick start
@@ -167,7 +167,7 @@ Zero npm dependencies — only `node:fs` / `node:zlib` / `node:crypto`.
 - [x] ReplayMod container + packet framing scan
 - [x] Chunk-aligned lossless trimming (with marker remapping)
 - [x] Web panel: drag-select timeline / preview / export
-- [ ] Marker CRUD (data structure already readable)
+- [x] Marker CRUD (pre-write .agent-backup snapshot + post-write re-parse verification, in-place edit with rollback)
 - [ ] Drag-and-drop import of .zip / .mcpr into the panel
 - [ ] MP4 export (planned route: plugin orchestrates, in-game Flashback renders — needs game-side cooperation)
 - [ ] ReplayMod (.mcpr) trimming (requires per-packet retiming; large effort)
