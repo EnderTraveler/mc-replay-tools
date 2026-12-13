@@ -69,6 +69,11 @@ Agent 会依次调用 `mc_replay_find` → `mc_replay_inspect` → `mc_replay_tr
 | `mc_replay_chunk` | 深挖一个 chunk：动作名表、快照大小、逐 tick 动作分组、字节偏移 |
 | `mc_replay_trim` | 裁剪导出（仅 Flashback）。传近似 tick 即可——**边界自动对齐到 chunk 起点**；`execute:false` 只出预演 |
 
+**自带 skill**：插件内置一个 `mc-replay` skill（操作手册），Agent 加载后即掌握
+标准工作流（找→析→钻→剪，先预演再执行）、"从动作数据可以诚实地推断什么 /
+不能推断什么"的边界，以及全部硬限制——避免 Agent 从包体积编造"击杀叙事"。
+skill 随插件自动注册，无需单独安装。
+
 ## Web 面板
 
 设置 → **MC 回放**：

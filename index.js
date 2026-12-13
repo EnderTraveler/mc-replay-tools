@@ -10,9 +10,11 @@ import { existsSync, statSync, readdirSync } from 'node:fs';
 import { join, extname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { analyzeReplay, inspectChunk, REPLAY_KIND } from './lib/replay.js';
+import { planFlashbackTrim, trimFlashback } from './lib/trim.js';
+import { registerReplaySkill } from './lib/skill.js';
 
 export const name = 'mc-replay-tools';
-export const inject = ['tools', 'webServer'];
+export const inject = ['tools', 'webServer', 'skills'];
 
 /** Extensions treated as replay archives. */
 const REPLAY_EXTENSIONS = new Set(['.zip', '.flashback', '.mcpr']);
@@ -178,7 +180,33 @@ const textOutput = (fn) => ({
   render: (_args, value) => [{ type: 'text', text: fn(value) }],
 });
 
+/** Render a trim plan or result as readable text. */
+function formatTrimPlan(plan) {
+  const lines = [
+    `Trim plan: ${plan.sourceName}`,
+    `  requested    tick ${plan.requested.fromTick}..${plan.requested.toTick}`,
+    `  actual       tick ${plan.actual.fromTick}..${plan.actual.toTick} (${plan.actual.totalTicks} ticks = ${(plan.durationSeconds / 60).toFixed(1)} min)`,
+  ];
+  if (plan.snapped) {
+    lines.push(`  snapped      YES — cuts aligned to chunk boundaries (chunk snapshots required)`);
+  }
+  lines.push(
+    `  dropped      head ${plan.droppedHead} ticks, tail ${plan.droppedTail} ticks (${(plan.droppedSeconds / 60).toFixed(1)} min total)`,
+    `  chunks kept  ${plan.keptChunks.length} (${plan.keptChunks[0]} .. ${plan.keptChunks[plan.keptChunks.length - 1]})`,
+    `  chunks cut   ${plan.droppedChunks.length}`,
+    `  markers      ${plan.markersKept} kept, ${plan.markersDropped} outside range`,
+  );
+  if (plan.estimatedBytes) {
+    lines.push(`  estimated    ${(plan.estimatedBytes / 1024 / 1024).toFixed(1)} MB of chunk data`);
+  }
+  return lines.join('\n');
+}
+
 export function apply(ctx) {
+  // ── Embedded skill: the agent-side operating manual ────────────────────
+  // Optional: stays inactive in profiles without the skills service.
+  ctx.effect(() => registerReplaySkill(ctx), 'mc-replay-tools.skill');
+
   // ── Agent tools ────────────────────────────────────────────────────────
   ctx.effect(() => ctx.tools.register({
     name: 'mc_replay_find',
@@ -292,6 +320,48 @@ export function apply(ctx) {
     },
   }), 'mc-replay-tools.chunk');
 
+  ctx.effect(() => ctx.tools.register({
+    name: 'mc_replay_trim',
+    description:
+      'Trim a Flashback replay to a tick range and write a new archive the game can open. '
+      + 'Cuts snap to chunk boundaries (chunks are full snapshots, usually 6000 ticks each), '
+      + 'so pass approximate times and check the returned actual range. '
+      + 'Set execute=false to preview the plan without writing.',
+    parameters: {
+      path: { type: 'string', required: true, description: 'Absolute path to the Flashback replay archive.' },
+      fromTick: { type: 'number', description: 'Inclusive start tick (default 0). Snaps down to a chunk start.' },
+      toTick: { type: 'number', description: 'Exclusive end tick (default end of replay). Snaps up to a chunk end.' },
+      execute: { type: 'boolean', description: 'Write the trimmed file (default true). false = preview plan only.' },
+      output: { type: 'string', description: 'Output path. Default: alongside the source, named <from>-<to>.trimmed.zip.' },
+    },
+    output: textOutput((value) => value.message),
+    async execute(args = {}) {
+      const path = resolve(String(args.path ?? ''));
+      if (!existsSync(path)) return { ok: false, message: `File not found: ${path}` };
+      const options = {
+        fromTick: Number.isFinite(args.fromTick) ? args.fromTick : 0,
+        toTick: Number.isFinite(args.toTick) ? args.toTick : undefined,
+        output: typeof args.output === 'string' && args.output.trim() ? args.output.trim() : undefined,
+      };
+      try {
+        if (args.execute === false) {
+          const plan = planFlashbackTrim(path, options);
+          return { ok: true, plan, message: formatTrimPlan(plan) };
+        }
+        const result = trimFlashback(path, options);
+        return {
+          ok: true,
+          result,
+          message: formatTrimPlan(result)
+            + `\n  output       ${result.output}`
+            + `\n  size         ${(result.sourceBytes / 1024 / 1024).toFixed(1)} MB -> ${(result.outputBytes / 1024 / 1024).toFixed(1)} MB (x${result.ratio.toFixed(2)})`,
+        };
+      } catch (error) {
+        return { ok: false, message: `Trim failed: ${error.message}` };
+      }
+    },
+  }), 'mc-replay-tools.trim');
+
   // ── REST surface for the Web panel ─────────────────────────────────────
   const webServer = ctx.webServer ?? ctx.get('webServer');
   if (!webServer) return;
@@ -328,10 +398,67 @@ export function apply(ctx) {
           return send(res, 200, { ok: true, analysis });
         }
 
+        // Trim preview: chunk-aligned plan, nothing written.
+        if (req.method === 'GET' && route === '/api/mc-replay/trim-plan') {
+          const path = url.searchParams.get('path') ?? '';
+          if (!path || !existsSync(path)) {
+            return send(res, 404, { ok: false, error: `file not found: ${path}` });
+          }
+          const plan = planFlashbackTrim(path, {
+            fromTick: Number(url.searchParams.get('from') ?? 0),
+            toTick: Number(url.searchParams.get('to') ?? Number.MAX_SAFE_INTEGER),
+          });
+          return send(res, 200, { ok: true, plan: { ...plan, newMetadata: undefined } });
+        }
+
+        // Trim execution: POST body { path, fromTick, toTick, output? }.
+        if (req.method === 'POST' && route === '/api/mc-replay/trim') {
+          const body = await readJsonBody(req, 1024 * 1024);
+          const path = String(body.path ?? '');
+          if (!path || !existsSync(path)) {
+            return send(res, 404, { ok: false, error: `file not found: ${path}` });
+          }
+          if (body.toTick !== undefined && Number(body.toTick) <= Number(body.fromTick ?? 0)) {
+            return send(res, 400, { ok: false, error: 'empty range: toTick must be greater than fromTick' });
+          }
+          const result = trimFlashback(path, {
+            fromTick: Number(body.fromTick ?? 0),
+            toTick: body.toTick === undefined ? undefined : Number(body.toTick),
+            output: typeof body.output === 'string' && body.output.trim() ? body.output.trim() : undefined,
+          });
+          return send(res, 200, {
+            ok: true,
+            result: { ...result, newMetadata: undefined, plan: undefined },
+          });
+        }
+
         return send(res, 404, { ok: false, error: `unknown route ${route}` });
       } catch (error) {
         return send(res, 500, { ok: false, error: error.message });
       }
     },
   }), 'mc-replay-tools.routes');
+}
+
+/** Read a JSON request body with a size cap. */
+function readJsonBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error(`request body too large (>${maxBytes} bytes)`));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8').trim();
+      if (!text) return resolve({});
+      try { resolve(JSON.parse(text)); } catch (error) { reject(new Error(`invalid JSON body: ${error.message}`)); }
+    });
+    req.on('error', reject);
+  });
 }

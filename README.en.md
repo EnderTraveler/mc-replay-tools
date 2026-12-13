@@ -70,6 +70,13 @@ The agent chains `mc_replay_find` → `mc_replay_inspect` → `mc_replay_trim`.
 | `mc_replay_chunk` | Drill into one chunk: action table, snapshot size, per-tick grouping, byte offsets |
 | `mc_replay_trim` | Trim and export (Flashback only). Pass approximate ticks — boundaries snap to chunk starts automatically; `execute:false` previews the plan |
 
+**Embedded skill**: the plugin registers a `mc-replay` skill (an operating
+manual) automatically. Once loaded, the agent follows the standard workflow
+(find → inspect → drill → trim, always preview before executing), knows what
+packet statistics can and cannot honestly tell, and respects the hard limits —
+preventing it from inventing "kill narratives" out of packet sizes. No
+separate installation; the skill ships with the plugin.
+
 ## Web panel
 
 Settings → **MC Replay**:
