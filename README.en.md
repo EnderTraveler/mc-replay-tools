@@ -1,0 +1,171 @@
+<div align="center">
+
+# ⏱️ mc-replay-tools
+
+**Give your AI agent eyes and scissors for Minecraft replays**
+
+Parse, inspect and trim Minecraft Flashback / ReplayMod recordings —
+directly from your DeepSeek Harness agent, with zero dependencies.
+
+[![format](https://img.shields.io/badge/format-Flashback_%7C_ReplayMod-blue)]()
+[![deps](https://img.shields.io/badge/dependencies-0-brightgreen)]()
+[![java](https://img.shields.io/badge/Java-not_required-black)]()
+[![game](https://img.shields.io/badge/game_client-not_required-black)]()
+[![license](https://img.shields.io/badge/license-MIT-informational)]()
+
+[中文](README.md) · **English**
+
+</div>
+
+---
+
+## What is this
+
+A DSH plugin that gives a conversational AI agent:
+
+1. **Read replays** — one `mc_replay_inspect` call breaks a 141 MB recording
+   down into per-chunk tick counts, snapshot sizes and action histograms;
+2. **Find replays** — `mc_replay_find` scans launcher layouts such as
+   PCL's `versions/<instance>/flashback/replays`;
+3. **Lossless trimming** — `mc_replay_trim` cuts a recording to a tick range:
+   141.7 MB → 23 MB in 395 ms, and the game opens the result.
+
+Plus a Web panel: drag-select a range on the timeline, preview the cut, export.
+
+> **Why lossless?** Every Flashback chunk starts with a full world snapshot
+> (level chunks + entities + configuration packets), so a chunk-boundary cut
+> is an inherently safe cut point. Retained chunks are copied verbatim —
+> no recompression, zero quality loss.
+
+**Current format coverage**:
+
+| Capability | Flashback (.zip/.flashback) | ReplayMod (.mcpr) |
+|---|---|---|
+| Parse / statistics | ✅ action-level | ✅ container + packet framing |
+| Find files | ✅ | ✅ |
+| Lossless trim | ✅ | 🚧 planned |
+| Marker editing | 🚧 planned | 🚧 planned |
+| MP4 export | 🚧 planned (needs in-game rendering) | 🚧 planned |
+
+## Quick start
+
+```powershell
+git clone https://github.com/EnderTraveler/mc-replay-tools.git
+dsh plugin add <clone directory> --profile <your profile>
+# restart DSH
+```
+
+Then just ask your agent:
+
+> *"Find my latest replay and cut 10:00–20:00 out of that 150-minute one."*
+
+The agent chains `mc_replay_find` → `mc_replay_inspect` → `mc_replay_trim`.
+
+## Agent tools
+
+| Tool | Purpose |
+|---|---|
+| `mc_replay_find` | Scan the machine for recordings (newest first). Understands PCL-style per-instance folders |
+| `mc_replay_inspect` | Parse one replay: container entries, metadata, per-chunk statistics |
+| `mc_replay_chunk` | Drill into one chunk: action table, snapshot size, per-tick grouping, byte offsets |
+| `mc_replay_trim` | Trim and export (Flashback only). Pass approximate ticks — boundaries snap to chunk starts automatically; `execute:false` previews the plan |
+
+## Web panel
+
+Settings → **MC Replay**:
+
+- Replay file list (auto-scanned)
+- **Drag-select timeline**: box the range to keep, selected chunks highlight
+- Live preview: chunks kept / minutes cut / estimated size
+- Action distribution bars + per-chunk table + compression ratios
+
+## Verification (real recordings, not synthetic samples)
+
+| Test | Result |
+|---|---|
+| Flashback 0.50.0 / MC 26.3, 150.7-minute recording | all 31 chunks parsed |
+| Integrity check | Σ(chunk next_tick) = 180,860 = `metadata.total_ticks`, exact |
+| Trim ticks 12000–24000 | 141.7 MB → 23.0 MB (×0.16) in 395 ms; output re-parses to exactly 2 chunks / 12,000 ticks |
+| Marker handling | in-range markers re-based onto the new timeline, out-of-range dropped — verified item by item |
+| Full-range trim round-trip | ratio = 1.000 |
+| ReplayMod 1.20.4 packet scan | 1,420 packets, last timestamp = `metaData.duration`, exact |
+
+## Format reference (reverse-engineered, free to use)
+
+Read from the Flashback source and verified byte-by-byte against real recordings:
+
+### Flashback `.zip` layout
+
+```
+metadata.json                  uuid / name / total_ticks / markers / chunks{...} / modVersions
+c0.flashback … cN.flashback    one chunk per recording segment
+icon.png                       thumbnail
+level_chunk_cache              block cache for offline viewing
+level_chunk_caches/<n>         split block caches
+```
+
+The `chunks` table maps each chunk name to `{duration, forcePlaySnapshot}`;
+Σ(per-chunk `next_tick` counts) must equal `total_ticks` — this plugin
+performs that integrity check.
+
+### Chunk binary (`com.moulberry.flashback.io.ReplayWriter`)
+
+```
+int32   magic 0xD780E884
+varint  actionCount
+actionCount × Identifier        (varint length + UTF-8)
+int32   snapshotSize
+snapshotSize bytes              snapshot section: initial world state
+...     action stream: varint actionId, int32 byteLength, byteLength bytes
+```
+
+All integers **big-endian**; varints are LEB128. The action table is
+self-describing — an unknown future action fails loudly instead of
+misparsing. Actions observed in the wild: `next_tick`, `game_packet`,
+`move_entities`, `level_chunk_cached`, `accurate_player_position_optional`,
+`real_time_clock_optional`, `pov_changes_optional`.
+
+### ReplayMod `.mcpr`
+
+The packet stream entry is `recording.tmcpr` in current builds and
+`recording.tmc` in older ones — handle both names. Each packet is
+`int32 timestamp, int32 length, payload`. Field-level decoding needs a
+per-MC-version protocol table, which is out of scope; this plugin reports the
+framing (packet count, first/last timestamp, payload histogram).
+
+### Design boundary: why trimming is Flashback-only
+
+Flashback chunks start with a full world snapshot, so chunk-aligned cuts are
+naturally lossless. `.mcpr` timestamps are absolute: a cut requires rewriting
+every packet timestamp and handling join-game state — a different order of
+engineering. `planFlashbackTrim` therefore rejects `.mcpr` inputs with an
+explicit error instead of producing a file the game cannot open.
+
+## Architecture
+
+```
+index.js        Host side: 4 agent tools + REST API (/api/mc-replay/*)
+client.js       Web panel: drag-select timeline / preview / export (React, no build step)
+lib/zip.js      Hand-rolled ZIP reader/writer: central directory, verbatim raw copies, CRC32
+lib/flashback.js  chunk binary parser: magic / action table / snapshot / action cursor
+lib/replay.js   Unified facade: format detection, Flashback & ReplayMod analysis, caching
+lib/trim.js     Trim engine: chunk-aligned plan + marker remapping + metadata rewrite
+```
+
+Zero npm dependencies — only `node:fs` / `node:zlib` / `node:crypto`.
+
+## Roadmap
+
+- [x] Flashback action-level parsing + integrity check
+- [x] ReplayMod container + packet framing scan
+- [x] Chunk-aligned lossless trimming (with marker remapping)
+- [x] Web panel: drag-select timeline / preview / export
+- [ ] Marker CRUD (data structure already readable)
+- [ ] Drag-and-drop import of .zip / .mcpr into the panel
+- [ ] MP4 export (planned route: plugin orchestrates, in-game Flashback renders — needs game-side cooperation)
+- [ ] ReplayMod (.mcpr) trimming (requires per-packet retiming; large effort)
+- [ ] Protocol-level parsing (chat, entity positions, etc.; needs per-version protocol tables)
+
+## License
+
+MIT

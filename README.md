@@ -4,7 +4,7 @@
 
 **让 AI Agent 看懂并剪辑 Minecraft 回放文件**
 
-Parse, inspect and **losslessly trim** Minecraft Flashback / ReplayMod recordings —
+Parse, inspect and trim Minecraft Flashback / ReplayMod recordings —
 directly from your DeepSeek Harness agent, with zero dependencies.
 
 [![format](https://img.shields.io/badge/format-Flashback_%7C_ReplayMod-blue)]()
@@ -13,7 +13,7 @@ directly from your DeepSeek Harness agent, with zero dependencies.
 [![game](https://img.shields.io/badge/game_client-not_required-black)]()
 [![license](https://img.shields.io/badge/license-MIT-informational)]()
 
-*English below · 中文文档为主*
+**中文** · [English](README.en.md)
 
 </div>
 
@@ -21,21 +21,30 @@ directly from your DeepSeek Harness agent, with zero dependencies.
 
 ## 这是什么
 
-一个 DSH 插件，让对话里的 AI Agent 获得三种"超能力"：
+一个 DSH 插件，让对话里的 AI Agent 获得：
 
 1. **看懂回放** —— `mc_replay_inspect` 一条命令，把 141 MB 的录像解构成
    逐 chunk 的 tick 数、快照体积、动作直方图；
-2. **找到任何回放** —— `mc_replay_find` 自动扫描 PCL/HMCL 等启动器的
+2. **找到回放** —— `mc_replay_find` 自动扫描 PCL/HMCL 等启动器的
    `versions/<整合包>/flashback/replays` 目录；
-3. **无损剪辑** —— `mc_replay_trim` 按时间轴裁剪，141.7 MB → 23 MB 只需
-   **395 毫秒**，产物可直接被游戏打开。
+3. **无损裁剪** —— `mc_replay_trim` 按时间轴裁剪，141.7 MB → 23 MB
+   实测 395 毫秒，产物可被游戏打开。
 
-外加一个 Web 面板：时间轴拖选区间、剪辑预演、一键导出。
+外加一个 Web 面板：时间轴拖选区间、裁剪预演、导出。
 
 > **为什么是无损的？** Flashback 每个 chunk 开头都带完整世界快照
 > （区块 + 实体 + 配置包），所以按 chunk 边界切割 = 天然安全的切点。
-> 保留的 chunk 直接搬运原始压缩字节，**不重新压缩**——画质零损失，
-> 速度只受磁盘顺序读写限制。
+> 保留的 chunk 直接搬运原始压缩字节，不重新压缩——画质零损失。
+
+**当前支持的格式能力**：
+
+| 能力 | Flashback (.zip/.flashback) | ReplayMod (.mcpr) |
+|---|---|---|
+| 解析 / 统计 | ✅ 动作级 | ✅ 容器 + 包帧 |
+| 找到文件 | ✅ | ✅ |
+| 无损裁剪 | ✅ | 🚧 计划中 |
+| marker 编辑 | 🚧 计划中 | 🚧 计划中 |
+| MP4 导出 | 🚧 计划中（需游戏渲染配合） | 🚧 计划中 |
 
 ## 快速开始
 
@@ -49,17 +58,16 @@ dsh plugin add <clone 目录> --profile <你的 profile>
 
 > *"帮我找一下最近的回放，把那个 150 分钟的裁出 10:00 到 20:00 的一段"*
 
-Agent 会依次调用 `mc_replay_find` → `mc_replay_inspect` → `mc_replay_trim`，
-全程你只需要确认一次输出路径。
+Agent 会依次调用 `mc_replay_find` → `mc_replay_inspect` → `mc_replay_trim`。
 
 ## Agent 工具一览
 
 | 工具 | 作用 |
 |---|---|
 | `mc_replay_find` | 扫描本机回放文件（按修改时间倒序）。认识 PCL 的 `versions/<name>/flashback/replays` 布局 |
-| `mc_replay_inspect` | 解析单个回放：容器条目、metadata、逐 chunk 统计。剪辑前必看 |
+| `mc_replay_inspect` | 解析单个回放：容器条目、metadata、逐 chunk 统计 |
 | `mc_replay_chunk` | 深挖一个 chunk：动作名表、快照大小、逐 tick 动作分组、字节偏移 |
-| `mc_replay_trim` | 裁剪导出。传近似 tick 即可——**边界自动对齐到 chunk 起点**；`execute:false` 只出预演 |
+| `mc_replay_trim` | 裁剪导出（仅 Flashback）。传近似 tick 即可——**边界自动对齐到 chunk 起点**；`execute:false` 只出预演 |
 
 ## Web 面板
 
@@ -75,15 +83,15 @@ Agent 会依次调用 `mc_replay_find` → `mc_replay_inspect` → `mc_replay_tr
 | 测试 | 结果 |
 |---|---|
 | Flashback 0.50.0 / MC 26.3，150.7 分钟录像 | 31 chunks 全部解析成功 |
-| 完整性校验 | Σ(chunk next_tick) = 180,860 = `metadata.total_ticks` **精确相等** |
-| 裁剪 12000–24000 ticks | 141.7 MB → 23.0 MB（**×0.16**），395 ms，产物重解析 2 chunks / 12,000 ticks 精确吻合 |
+| 完整性校验 | Σ(chunk next_tick) = 180,860 = `metadata.total_ticks` 精确相等 |
+| 裁剪 12000–24000 ticks | 141.7 MB → 23.0 MB（×0.16），395 ms，产物重解析 2 chunks / 12,000 ticks 精确吻合 |
 | Marker 处理 | 区间内 marker 平移到新时间轴，区间外剔除，逐项验证 |
-| 全范围裁剪往返 | ratio = 1.000，无损 |
+| 全范围裁剪往返 | ratio = 1.000 |
 | ReplayMod 1.20.4 包帧扫描 | 1,420 包，末包时间戳 = `metaData.duration` 精确相等 |
 
 ## 格式文档（逆向所得，欢迎引用）
 
-以下内容来自阅读 Flashback 源码并用真实录像逐字节验证，给需要造轮子的你：
+以下内容来自阅读 Flashback 源码并用真实录像逐字节验证：
 
 ### Flashback `.zip` 布局
 
@@ -110,22 +118,22 @@ snapshotSize 字节                快照段：世界初始状态
 ```
 
 所有整数**大端**；varint 为 LEB128。动作表自描述——遇到未知的未来动作会
-**显式报错**而不是静默错解。实测动作包括 `next_tick`、`game_packet`、
+显式报错而不是静默错解。实测动作包括 `next_tick`、`game_packet`、
 `move_entities`、`level_chunk_cached`、`accurate_player_position_optional`、
 `real_time_clock_optional`、`pov_changes_optional`。
 
 ### ReplayMod `.mcpr`
 
-数据流条目在新版叫 `recording.tmcpr`，旧版叫 `recording.tmc`——**两个名字都要处理**。
+数据流条目在新版叫 `recording.tmcpr`，旧版叫 `recording.tmc`——两个名字都要处理。
 每包为 `int32 timestamp, int32 length, payload`。字段级解码需要按 MC 版本的
 协议表，超出本插件范围；本插件报告帧层信息（包数、首末时间戳、载荷分布）。
 
 ### 设计边界：为什么裁剪只支持 Flashback
 
 Flashback chunk 开头带完整世界快照 → chunk 对齐切割天然无损。
-而 `.mcpr` 的时间戳是**绝对值**，裁剪必须逐包重写时间轴并处理 join-game 状态，
-是另一个量级的工程。因此 `planFlashbackTrim` 对 `.mcpr` 输入**显式报错**，
-绝不产出游戏打不开的文件。
+而 `.mcpr` 的时间戳是绝对值，裁剪必须逐包重写时间轴并处理 join-game 状态，
+是另一个量级的工程。因此 `planFlashbackTrim` 对 `.mcpr` 输入显式报错，
+不产出游戏打不开的文件。
 
 ## 架构
 
@@ -140,41 +148,18 @@ lib/trim.js     裁剪引擎：chunk 对齐计划 + marker 重映射 + metadata 
 
 零 npm 依赖，只用 `node:fs` / `node:zlib` / `node:crypto`。
 
----
+## Roadmap
 
-<div align="center">
+- [x] Flashback 动作级解析 + 完整性校验
+- [x] ReplayMod 容器 + 包帧扫描
+- [x] chunk 对齐无损裁剪（含 marker 重映射）
+- [x] Web 面板：时间轴拖选 / 预演 / 导出
+- [ ] marker 增删改（数据结构已支持读取）
+- [ ] 拖拽导入 .zip / .mcpr 到面板
+- [ ] MP4 导出（计划走"插件编排 + 游戏内 Flashback 渲染"路线，需要游戏侧配合）
+- [ ] ReplayMod (.mcpr) 裁剪（需逐包重写时间轴，工程量大）
+- [ ] 协议级解析（聊天、实体位置等字段级内容，需各版本协议表）
 
-### English
+## License
 
-**mc-replay-tools** gives a DeepSeek Harness AI agent eyes and scissors for
-Minecraft replays.
-
-**Four agent tools** — `mc_replay_find` (scan the machine for recordings,
-including PCL-style per-instance folders), `mc_replay_inspect` (container +
-metadata + per-chunk statistics), `mc_replay_chunk` (byte-level chunk drill-down),
-and `mc_replay_trim` (lossless cutting with chunk-boundary snapping).
-
-**Lossless trimming, verified**: each Flashback chunk starts with a full world
-snapshot, so chunk-aligned cuts are inherently safe — retained chunks are copied
-byte-for-byte without recompression. Cutting ticks 12000–24000 from a real
-150-minute recording: 141.7 MB → 23.0 MB in 395 ms, and the output re-parses to
-exactly the planned 2 chunks / 12,000 ticks. Markers inside the range are re-based
-onto the new timeline; markers outside are dropped.
-
-**Also included**: a Web panel with a drag-select chunk timeline, live trim
-preview, and one-click export.
-
-**Zero dependencies** — Node built-ins only (`node:fs`, `node:zlib`,
-`node:crypto`). No Java. No Minecraft client. A hand-rolled ZIP reader/writer
-handles central-directory parsing, verbatim raw-entry copying, and CRC-32.
-
-Install: `dsh plugin add <this-repo> --profile <profile>`, restart DSH, then
-just ask your agent in plain language.
-
-**Format documentation above is reverse-engineered from the Flashback source
-and verified byte-by-byte against real recordings** — take it, use it, build
-on it.
-
-License: MIT
-
-</div>
+MIT
