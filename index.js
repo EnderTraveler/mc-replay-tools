@@ -13,6 +13,7 @@ import { analyzeReplay, inspectChunk, REPLAY_KIND } from './lib/replay.js';
 import { planFlashbackTrim, trimFlashback } from './lib/trim.js';
 import { editMarkers } from './lib/markers.js';
 import { planFlashbackSplice, spliceFlashback } from './lib/splice.js';
+import { readEditorState, writeKeyframes } from './lib/editor-state.js';
 import { registerReplaySkill } from './lib/skill.js';
 
 export const name = 'mc-replay-tools';
@@ -480,6 +481,95 @@ export function apply(ctx) {
       }
     },
   }), 'mc-replay-tools.splice');
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'mc_replay_camera',
+    description:
+      'Read or write camera keyframes in a Flashback editor state (<gameDir>/flashback/editor_states/<uuid>.json). '
+      + 'Supported keyframe types: camera (position+yaw/pitch/roll), camera_orbit (center+distance), '
+      + 'track_entity (follow an entity), freeze (time freeze). '
+      + 'SAFETY: the game autosaves this file every 30s and would overwrite foreign writes — '
+      + 'writes are refused unless the file is quiescent for 35s. Close the in-game editor first. '
+      + 'An in-place write keeps a .agent-backup for rollback.',
+    parameters: {
+      editorStatePath: {
+        type: 'string',
+        required: true,
+        description: 'Absolute path to the editor state JSON (<uuid>.json inside flashback/editor_states).',
+      },
+      action: {
+        type: 'string',
+        required: true,
+        description: 'One of: read (dump tracks + keyframes), set (write keyframes), delete (remove keyframes).',
+      },
+      set: {
+        type: 'string',
+        description:
+          'For action=set: JSON array of {tick, keyframe:{type:"camera", position:[x,y,z], yaw, pitch, roll}} '
+          + 'or {type:"camera_orbit", center:[x,y,z], distance} or {type:"track_entity", target:"<uuid>"} '
+          + 'or {type:"freeze", freeze:true}. interpolation_type optional (SMOOTH default).',
+      },
+      delete: {
+        type: 'string',
+        description: 'For action=delete: JSON array of {tick, type:"camera"} entries.',
+      },
+      force: { type: 'boolean', description: 'Bypass the 35s quiescence lock check (only if the game is definitely closed).' },
+      output: { type: 'string', description: 'Write elsewhere instead of in place (skips the backup).' },
+    },
+    output: textOutput((value) => value.message),
+    async execute(args = {}) {
+      const path = resolve(String(args.editorStatePath ?? ''));
+      if (!existsSync(path)) return { ok: false, message: `Editor state not found: ${path}` };
+      const action = String(args.action ?? 'read');
+
+      if (action === 'read') {
+        try {
+          const state = readEditorState(path);
+          const lines = [
+            `Editor state: ${path}`,
+            `  scenes       ${state.scenes.length} (current index ${state.sceneIndex ?? 0})`,
+            `  usedByPaths  ${(state.usedByPaths ?? []).join(', ') || 'none'}`,
+          ];
+          state.scenes.forEach((scene, index) => {
+            lines.push(`  scene[${index}] "${scene.name}"  export ${scene.exportStartTicks}..${scene.exportEndTicks}`);
+            for (const track of scene.keyframeTracks ?? []) {
+              const ticks = Object.keys(track.keyframesByTick ?? {});
+              lines.push(`    ${track.keyframeType}  enabled=${track.enabled ?? true}  keyframes@${ticks.length ? ticks.join(',') : '(none)'}`);
+            }
+          });
+          return { ok: true, state, message: lines.join('\n') };
+        } catch (error) {
+          return { ok: false, message: `Failed to read editor state: ${error.message}` };
+        }
+      }
+
+      let ops = {};
+      try {
+        if (typeof args.set === 'string' && args.set.trim()) ops.set = JSON.parse(args.set);
+        if (typeof args.delete === 'string' && args.delete.trim()) ops.delete = JSON.parse(args.delete);
+      } catch (error) {
+        return { ok: false, message: `Invalid JSON in set/delete: ${error.message}` };
+      }
+      if (typeof args.output === 'string' && args.output.trim()) ops.output = resolve(args.output.trim());
+      if (args.force === true) ops.force = true;
+
+      try {
+        const result = writeKeyframes(path, ops);
+        const lines = [
+          `Keyframes updated:`,
+          `  set:    ${result.applied.set.map(s => `tick ${s.tick} ${s.type}${s.replaced ? ' (overwritten)' : ' (new)'}`).join(', ') || 'none'}`,
+          `  delete: ${result.applied.delete.map(d => `tick ${d.tick} ${d.type}`).join(', ') || 'none'}`,
+          `  output: ${result.output}`,
+        ];
+        if (result.backup) lines.push(`  backup: ${result.backup}`);
+        lines.push(`  tracks: ${result.tracks.map(t => `${t.type}:${t.keyframes}`).join(' ')}`);
+        lines.push(`  NOTE: open the replay in Flashback to see the new keyframes; keep the game closed while editing.`);
+        return { ok: true, result, message: lines.join('\n') };
+      } catch (error) {
+        return { ok: false, message: `Keyframe write failed: ${error.message}` };
+      }
+    },
+  }), 'mc-replay-tools.camera');
 
   // ── REST surface for the Web panel ─────────────────────────────────────
   const webServer = ctx.webServer ?? ctx.get('webServer');

@@ -68,6 +68,9 @@ Agent 会依次调用 `mc_replay_find` → `mc_replay_inspect` → `mc_replay_tr
 | `mc_replay_inspect` | 解析单个回放：容器条目、metadata、逐 chunk 统计 |
 | `mc_replay_chunk` | 深挖一个 chunk：动作名表、快照大小、逐 tick 动作分组、字节偏移 |
 | `mc_replay_trim` | 裁剪导出（仅 Flashback）。传近似 tick 即可——**边界自动对齐到 chunk 起点**；`execute:false` 只出预演 |
+| `mc_replay_marker` | 标记增删改。原地编辑自动备份，写后重解析验证 |
+| `mc_replay_splice` | 多段拼接：删中间段/多区间重排，marker 自动重映射 |
+| `mc_replay_camera` | 摄像头关键帧读写（编辑器 editor_states JSON）：camera 定点/ camera_orbit 环绕/ track_entity 跟拍/ freeze 定格。游戏 30 秒自动保存该文件——写入前有 35 秒静默锁检，需先关闭游戏内编辑器 |
 
 **自带 skill**：插件内置一个 `mc-replay` skill（操作手册），Agent 加载后即掌握
 标准工作流（找→析→钻→剪，先预演再执行）、"从动作数据可以诚实地推断什么 /
@@ -162,6 +165,8 @@ lib/trim.js     裁剪引擎：chunk 对齐计划 + marker 重映射 + metadata 
 - [x] marker 增删改（写前 .agent-backup 快照 + 写后重解析验证，支持原地编辑与回退）
 - [x] 拖拽导入 .zip / .mcpr 到面板（uri-list 解析真实磁盘路径，不复制文件）
 - [x] 多段拼接：删中间段/多区间重排（chunk verbatim 搬运 + 缓存池保留 + marker 重映射；跨录像合并需协议栈，暂不支持）
+- [x] 摄像头关键帧（camera 定点 / camera_orbit 环绕 / track_entity 跟拍 / freeze 定格；fov/tickrate/time 等其余类型待源码确认）
+- [ ] 摄像头实时预览（需游戏侧 bridge，计划评估 FlashbackMCP）
 - [ ] MP4 导出（计划走"插件编排 + 游戏内 Flashback 渲染"路线，需要游戏侧配合）
 - [ ] ReplayMod (.mcpr) 裁剪（需逐包重写时间轴，工程量大）
 - [ ] 协议级解析（聊天、实体位置等字段级内容，需各版本协议表）
