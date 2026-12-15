@@ -14,6 +14,7 @@ import { planFlashbackTrim, trimFlashback } from './lib/trim.js';
 import { editMarkers } from './lib/markers.js';
 import { planFlashbackSplice, spliceFlashback } from './lib/splice.js';
 import { readEditorState, writeKeyframes } from './lib/editor-state.js';
+import { scanBlocks } from './lib/blocks.js';
 import { registerReplaySkill } from './lib/skill.js';
 
 export const name = 'mc-replay-tools';
@@ -570,6 +571,55 @@ export function apply(ctx) {
       }
     },
   }), 'mc-replay-tools.camera');
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'mc_replay_blocks',
+    description:
+      'Decode actual block composition from a Flashback replay: parses level chunk packets '
+      + 'in level_chunk_caches/ and reports per-chunk block histograms (which blocks, how many). '
+      + 'Requires the game version to be covered by the bundled state-id table '
+      + '(ships with MC 26.1 data; newer blocks appear as unknown_state_N). '
+      + 'The first N packets are usually the spawn area.',
+    parameters: {
+      path: { type: 'string', required: true, description: 'Absolute path to the Flashback replay archive.' },
+      maxPackets: {
+        type: 'number',
+        description: 'How many chunk packets to decode (default 8, max 64). Each packet = one 16x16xH world chunk.',
+      },
+    },
+    output: textOutput((value) => value.message),
+    async execute(args = {}) {
+      const path = resolve(String(args.path ?? ''));
+      if (!existsSync(path)) return { ok: false, message: `File not found: ${path}` };
+      const maxPackets = Number.isFinite(args.maxPackets)
+        ? Math.max(1, Math.min(64, Math.floor(args.maxPackets))) : 8;
+      try {
+        const result = scanBlocks(path, { maxPackets });
+        const lines = [
+          `Block scan: ${result.cacheEntry} (${(result.cacheBytes / 1024 / 1024).toFixed(1)} MB)`,
+          `  decoded      ${result.decoded} chunk packet(s), ${result.skipped} skipped`,
+          `  mapping      ${result.blockTable} — blocks added after MC 26.1 show as unknown_state_N`,
+        ];
+        for (const chunk of result.chunks) {
+          const note = chunk.undecodableSections > 0
+            ? ` (${chunk.undecodableSections} section(s) undecodable)` : '';
+          lines.push(`chunk (${chunk.x},${chunk.z})${note}:`);
+          if (chunk.topBlocks.length === 0) {
+            lines.push('  (no sections decoded)');
+            continue;
+          }
+          const total = chunk.topBlocks.reduce((sum, b) => sum + b.count, 0);
+          for (const b of chunk.topBlocks.slice(0, 8)) {
+            const pct = ((b.count / total) * 100).toFixed(1);
+            lines.push(`  ${b.name.padEnd(28)} ${String(b.count).padStart(7)}  ${pct}%`);
+          }
+        }
+        return { ok: true, result, message: lines.join('\n') };
+      } catch (error) {
+        return { ok: false, message: `Block scan failed: ${error.message}` };
+      }
+    },
+  }), 'mc-replay-tools.blocks');
 
   // ── REST surface for the Web panel ─────────────────────────────────────
   const webServer = ctx.webServer ?? ctx.get('webServer');
