@@ -12,6 +12,7 @@ import { homedir } from 'node:os';
 import { analyzeReplay, inspectChunk, REPLAY_KIND } from './lib/replay.js';
 import { planFlashbackTrim, trimFlashback } from './lib/trim.js';
 import { editMarkers } from './lib/markers.js';
+import { planFlashbackSplice, spliceFlashback } from './lib/splice.js';
 import { registerReplaySkill } from './lib/skill.js';
 
 export const name = 'mc-replay-tools';
@@ -203,6 +204,22 @@ function formatTrimPlan(plan) {
   );
   if (plan.estimatedBytes) {
     lines.push(`  estimated    ${(plan.estimatedBytes / 1024 / 1024).toFixed(1)} MB of chunk data`);
+  }
+  return lines.join('\n');
+}
+
+/** Render a splice plan or result as readable text. */
+function formatSplicePlan(plan) {
+  const lines = [
+    `Splice plan: ${plan.sourceName}`,
+    `  segments     ${plan.segments.map((s) => `${(s.from / 20).toFixed(1)}s-${(s.to / 20).toFixed(1)}s`).join(', ')}`,
+    `  new duration ${plan.actual.totalTicks} ticks = ${(plan.durationSeconds / 60).toFixed(1)} min (was ${plan.originalTotalTicks})`,
+    `  chunks kept  ${plan.keptChunks.length}`,
+    `  chunks cut   ${plan.droppedChunks.length}`,
+    `  markers      ${plan.markersKept} kept (rebased), ${plan.markersDropped} outside segments`,
+  ];
+  if (plan.pieces?.length) {
+    lines.push(`  pieces       ${plan.pieces.map((p) => `${p.chunk.replace('.flashback', '')}@${p.oldStart}->${p.newStart}`).join(', ')}`);
   }
   return lines.join('\n');
 }
@@ -415,6 +432,55 @@ export function apply(ctx) {
     },
   }), 'mc-replay-tools.marker');
 
+  ctx.effect(() => ctx.tools.register({
+    name: 'mc_replay_splice',
+    description:
+      'Keep one or more tick ranges of a Flashback replay and re-assemble the rest in order '
+      + '(the "cut out the middle" edit). Ranges snap outward to chunk boundaries. Chunk files '
+      + 'are copied verbatim; the block cache stays valid because cache ids are global. '
+      + 'Set execute=false to preview the plan.',
+    parameters: {
+      path: { type: 'string', required: true, description: 'Absolute path to the Flashback replay archive.' },
+      segments: {
+        type: 'string',
+        required: true,
+        description:
+          'JSON array of ranges to KEEP, in playback order: [{"fromTick":0,"toTick":7200},{"fromTick":24000,"toTick":33670}]. '
+          + 'Overlapping ranges are rejected; boundaries snap outward to chunk starts.',
+      },
+      execute: { type: 'boolean', description: 'Write the spliced file (default true). false = preview plan only.' },
+      output: { type: 'string', description: 'Output path. Default: alongside the source, named <name>.spliced.zip.' },
+    },
+    output: textOutput((value) => value.message),
+    async execute(args = {}) {
+      const path = resolve(String(args.path ?? ''));
+      if (!existsSync(path)) return { ok: false, message: `File not found: ${path}` };
+      let segments;
+      try {
+        segments = JSON.parse(String(args.segments ?? ''));
+      } catch (error) {
+        return { ok: false, message: `Invalid segments JSON: ${error.message}` };
+      }
+      const output = typeof args.output === 'string' && args.output.trim() ? resolve(args.output.trim()) : undefined;
+      try {
+        if (args.execute === false) {
+          const plan = planFlashbackSplice(path, segments);
+          return { ok: true, plan, message: formatSplicePlan(plan) };
+        }
+        const result = spliceFlashback(path, segments, { output });
+        return {
+          ok: true,
+          result,
+          message: formatSplicePlan(result)
+            + `\n  output       ${result.output}`
+            + `\n  size         ${(result.sourceBytes / 1024 / 1024).toFixed(1)} MB -> ${(result.outputBytes / 1024 / 1024).toFixed(1)} MB (x${result.ratio.toFixed(2)})`,
+        };
+      } catch (error) {
+        return { ok: false, message: `Splice failed: ${error.message}` };
+      }
+    },
+  }), 'mc-replay-tools.splice');
+
   // ── REST surface for the Web panel ─────────────────────────────────────
   const webServer = ctx.webServer ?? ctx.get('webServer');
   if (!webServer) return;
@@ -498,6 +564,38 @@ export function apply(ctx) {
           if (typeof body.output === 'string' && body.output.trim()) ops.output = body.output.trim();
           const result = editMarkers(path, ops);
           return send(res, 200, { ok: true, result });
+        }
+
+        // Splice preview: chunk-aligned multi-range plan, nothing written.
+        if (req.method === 'GET' && route === '/api/mc-replay/splice-plan') {
+          const path = url.searchParams.get('path') ?? '';
+          if (!path || !existsSync(path)) {
+            return send(res, 404, { ok: false, error: `file not found: ${path}` });
+          }
+          let segments;
+          try {
+            segments = JSON.parse(url.searchParams.get('segments') ?? '[]');
+          } catch (error) {
+            return send(res, 400, { ok: false, error: `invalid segments JSON: ${error.message}` });
+          }
+          const plan = planFlashbackSplice(path, segments);
+          return send(res, 200, { ok: true, plan: { ...plan, newMetadata: undefined } });
+        }
+
+        // Splice execution: POST body { path, segments:[{fromTick,toTick}...], output? }.
+        if (req.method === 'POST' && route === '/api/mc-replay/splice') {
+          const body = await readJsonBody(req, 1024 * 1024);
+          const path = String(body.path ?? '');
+          if (!path || !existsSync(path)) {
+            return send(res, 404, { ok: false, error: `file not found: ${path}` });
+          }
+          if (!Array.isArray(body.segments) || body.segments.length === 0) {
+            return send(res, 400, { ok: false, error: 'segments must be a non-empty array of {fromTick, toTick}' });
+          }
+          const result = spliceFlashback(path, body.segments, {
+            output: typeof body.output === 'string' && body.output.trim() ? body.output.trim() : undefined,
+          });
+          return send(res, 200, { ok: true, result: { ...result, newMetadata: undefined } });
         }
 
         return send(res, 404, { ok: false, error: `unknown route ${route}` });

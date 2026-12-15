@@ -169,6 +169,7 @@ Zero npm dependencies — only `node:fs` / `node:zlib` / `node:crypto`.
 - [x] Web panel: drag-select timeline / preview / export
 - [x] Marker CRUD (pre-write .agent-backup snapshot + post-write re-parse verification, in-place edit with rollback)
 - [x] Drag-and-drop import of .zip / .mcpr into the panel (uri-list parsing yields real disk paths — no file copies)
+- [x] Multi-segment splicing: cut out the middle / reorder ranges (chunks copied verbatim, global block-cache pool preserved, markers rebased; cross-replay merging needs the game stack and is not supported)
 - [ ] MP4 export (planned route: plugin orchestrates, in-game Flashback renders — needs game-side cooperation)
 - [ ] ReplayMod (.mcpr) trimming (requires per-packet retiming; large effort)
 - [ ] Protocol-level parsing (chat, entity positions, etc.; needs per-version protocol tables)

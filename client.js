@@ -60,6 +60,8 @@ window.__ModuleLoader__.load({
 .mrt-selection { position:absolute; top:0; bottom:0; pointer-events:none;
   border:1px dashed var(--dsw-alias-brand-primary);
   background: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent); }
+.mrt-selection-committed { border-style:solid;
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 22%, transparent); }
 .mrt-mark { position:absolute; top:0; bottom:0; width:2px;
   background: var(--dsw-alias-state-warn-primary); }
 .mrt-ok { font-size:12px; color: var(--dsw-alias-state-success-primary); line-height:1.6;
@@ -142,6 +144,20 @@ window.__ModuleLoader__.load({
           });
           return readJson(res);
         },
+        async splicePlan(path, segments) {
+          const res = await fetch(
+            `/api/mc-replay/splice-plan?path=${encodeURIComponent(path)}&segments=${encodeURIComponent(JSON.stringify(segments))}`,
+          );
+          return readJson(res);
+        },
+        async splice(path, segments) {
+          const res = await fetch('/api/mc-replay/splice', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ path, segments }),
+          });
+          return readJson(res);
+        },
         async editMarkers(path, set, del) {
           const res = await fetch('/api/mc-replay/markers', {
             method: 'POST',
@@ -220,7 +236,7 @@ window.__ModuleLoader__.load({
      * since each chunk starts with a full world snapshot). Clicking a chunk
      * selects exactly that chunk.
      */
-    function TrimTimeline({ chunks, totalTicks, markers, selection, onSelection }) {
+    function TrimTimeline({ chunks, totalTicks, markers, selection, extraSegments = [], onSelection }) {
       const total = totalTicks > 0
         ? totalTicks
         : chunks.reduce((acc, c) => acc + (c.ticks ?? c.declaredDuration ?? 0), 0);
@@ -278,7 +294,8 @@ window.__ModuleLoader__.load({
           style: { cursor: 'crosshair', userSelect: 'none', touchAction: 'none' },
         },
           segments.map(({ chunk, left, width, start, end }) => {
-            const inside = sel && end > sel.from && start < sel.to;
+            const allRanges = [...extraSegments, ...(sel ? [sel] : [])];
+            const inside = allRanges.some((range) => end > range.from && start < range.to);
             return h('div', {
               key: chunk.name,
               className: 'mrt-chunk' + (inside ? ' mrt-chunk-kept' : ''),
@@ -286,6 +303,15 @@ window.__ModuleLoader__.load({
               title: `${chunk.name}: ${start}–${end} ticks (${formatDuration((end - start) / 20)}) · ${formatBytes(chunk.size)}`,
             }, width > 4 ? chunk.name.replace('.flashback', '') : '');
           }),
+          extraSegments.map((seg, index) => h('div', {
+            key: `seg${index}`,
+            className: 'mrt-selection mrt-selection-committed',
+            style: {
+              left: `${(seg.from / total) * 100}%`,
+              width: `${((seg.to - seg.from) / total) * 100}%`,
+            },
+            title: `区间 ${index + 1}: ${seg.from}–${seg.to}`,
+          })),
           sel ? h('div', {
             className: 'mrt-selection',
             style: {
@@ -314,12 +340,21 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [message, setMessage] = React.useState('');
       const [error, setError] = React.useState('');
+      // Multi-range mode: additional selections accumulate into `segments`.
+      // The first drag becomes segments[0]; "添加区间" appends the next drag.
+      const [segments, setSegments] = React.useState([]);
+      const [multiMode, setMultiMode] = React.useState(false);
 
       const refreshPlan = React.useCallback(async (sel) => {
         if (!sel || sel.to <= sel.from) { setPlan(null); return; }
         setBusy(true); setError(''); setMessage('');
         try {
-          const result = await api.trimPlan(analysis.path, sel.from, sel.to);
+          const activeSegments = multiMode
+            ? [...segments, sel].sort((a, b) => a.from - b.from)
+            : [sel];
+          const result = multiMode
+            ? await api.splicePlan(analysis.path, activeSegments)
+            : await api.trimPlan(analysis.path, sel.from, sel.to);
           if (!result.ok) throw new Error(result.error ?? 'plan failed');
           setPlan(result.plan);
         } catch (err) {
@@ -328,44 +363,78 @@ window.__ModuleLoader__.load({
         } finally {
           setBusy(false);
         }
-      }, [api, analysis.path]);
+      }, [api, analysis.path, segments, multiMode]);
 
       const doTrim = React.useCallback(async () => {
         if (!selection) return;
         setBusy(true); setError(''); setMessage('');
         try {
-          const result = await api.trim(analysis.path, selection.from, selection.to);
-          if (!result.ok) throw new Error(result.error ?? 'trim failed');
+          const result = multiMode
+            ? await api.splice(analysis.path, [...segments, selection].sort((a, b) => a.from - b.from))
+            : await api.trim(analysis.path, selection.from, selection.to);
+          if (!result.ok) throw new Error(result.error ?? 'export failed');
           const r = result.result;
           setMessage(`已导出 ${r.outputName}：${formatBytes(r.outputBytes)}`
             + `（原 ${formatBytes(r.sourceBytes)}，x${r.ratio.toFixed(2)}）· ${r.keptChunks.length} chunks · ${(r.durationSeconds / 60).toFixed(1)} 分钟`);
+          if (multiMode) { setSegments([]); setSelection(null); setPlan(null); }
         } catch (err) {
           setError(String(err.message ?? err));
         } finally {
           setBusy(false);
         }
-      }, [api, analysis.path, selection]);
+      }, [api, analysis.path, selection, segments, multiMode]);
+
+      function toggleMultiMode() {
+        const entering = !multiMode;
+        setMultiMode(entering);
+        if (!entering) { setSegments([]); }
+        setSelection(null);
+        setPlan(null);
+        setMessage('');
+        setError('');
+      }
+
+      const displaySelection = multiMode && selection
+        ? null
+        : selection;
 
       return h('div', { className: 'mrt-card' },
-        h('div', { className: 'mrt-note', style: { marginBottom: '8px' } }, '剪辑（按 chunk 边界对齐，整段无损）'),
+        h('div', { className: 'mrt-head', style: { marginBottom: '8px' } },
+          h('div', { className: 'mrt-note', style: { flex: 1 } },
+            multiMode
+              ? `多段剪辑：已选 ${segments.length} 段，拖选新区间会追加（导出后自动清空）`
+              : '剪辑（按 chunk 边界对齐，整段无损）'),
+          h('button', {
+            type: 'button',
+            className: 'mrt-btn' + (multiMode ? ' mrt-btn-primary' : ''),
+            onClick: toggleMultiMode,
+          }, multiMode ? '退出多段' : '多段剪辑')),
         h(TrimTimeline, {
           chunks: analysis.chunks,
           totalTicks: meta.totalTicks,
           markers: meta.markers,
-          selection,
+          selection: displaySelection,
+          extraSegments: multiMode ? segments : [],
           onSelection: (sel) => { setSelection(sel); refreshPlan(sel); },
         }),
         plan ? h('div', { className: 'mrt-note', style: { marginTop: '8px' } },
-          `预演：保留 ${plan.keptChunks.length} 个 chunk（${plan.actual.fromTick}–${plan.actual.toTick}`
-          + `，${(plan.durationSeconds / 60).toFixed(1)} 分钟），裁掉头 ${plan.droppedHead} / 尾 ${plan.droppedTail} ticks，`
-          + `约 ${(plan.estimatedBytes / 1024 / 1024).toFixed(1)} MB`) : null,
+          multiMode
+            ? `多段预演：保留 ${plan.keptChunks.length} 个 chunk，新时长 ${(plan.durationSeconds / 60).toFixed(1)} 分钟`
+            : `预演：保留 ${plan.keptChunks.length} 个 chunk（${plan.actual.fromTick}–${plan.actual.toTick}`
+              + `，${(plan.durationSeconds / 60).toFixed(1)} 分钟），裁掉头 ${plan.droppedHead} / 尾 ${plan.droppedTail} ticks，`
+              + `约 ${(plan.estimatedBytes / 1024 / 1024).toFixed(1)} MB`) : null,
+        multiMode && segments.length > 0
+          ? h('div', { className: 'mrt-note', style: { marginTop: '4px' } },
+            '已选区间：' + segments.map((s) =>
+              `${(s.from / 20 / 60).toFixed(1)}–${(s.to / 20 / 60).toFixed(1)}min`).join('、'))
+          : null,
         h('div', { className: 'mrt-head', style: { marginTop: '10px' } },
           h('button', {
             type: 'button',
             className: 'mrt-btn mrt-btn-primary',
-            disabled: !plan || busy,
+            disabled: !plan || busy || (multiMode && !selection),
             onClick: doTrim,
-          }, busy ? '处理中…' : '导出裁剪副本'),
+          }, busy ? '处理中…' : (multiMode ? '导出拼接副本' : '导出裁剪副本')),
           plan && plan.snapped
             ? h('span', { className: 'mrt-note' }, '边界已自动对齐到 chunk 起点')
             : null),
