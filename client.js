@@ -582,7 +582,9 @@ window.__ModuleLoader__.load({
           const result = await api.editMarkers(analysis.path, ops.set ?? [], ops.delete ?? []);
           if (!result.ok) throw new Error(result.error ?? 'edit failed');
           setNote(`已保存：${result.result.applied.set.length} 个写入，${result.result.applied.delete.length} 个删除`
-            + (result.result.backup ? '（原文件已备份为 .agent-backup）' : '（新文件）'));
+            + (result.result.backup
+              ? `（原文件已备份为 ${result.result.backup.split(/[\\/]/).pop()}）`
+              : '（新文件）'));
           onChanged();
         } catch (err) {
           setError(String(err.message ?? err));

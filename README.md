@@ -71,6 +71,7 @@ Agent 会依次调用 `mc_replay_find` → `mc_replay_inspect` → `mc_replay_tr
 | `mc_replay_marker` | 标记增删改。原地编辑自动备份，写后重解析验证 |
 | `mc_replay_splice` | 多段拼接：删中间段/多区间重排，marker 自动重映射 |
 | `mc_replay_camera` | 摄像头关键帧读写（编辑器 editor_states JSON）：camera 定点/ camera_orbit 环绕/ track_entity 跟拍/ freeze 定格。游戏 30 秒自动保存该文件——写入前有 35 秒静默锁检，需先关闭游戏内编辑器 |
+| `mc_replay_blocks` | 从 `level_chunk_cache` / `level_chunk_caches/`（全部 shard）解码区块包，输出逐区块方块直方图；映射表基于 MC 26.1，新方块显示为 `unknown_state_N` |
 
 **自带 skill**：插件内置一个 `mc-replay` skill（操作手册），Agent 加载后即掌握
 标准工作流（找→析→钻→剪，先预演再执行）、"从动作数据可以诚实地推断什么 /
@@ -112,7 +113,7 @@ level_chunk_caches/<n>         分片方块缓存
 ```
 
 `chunks` 表把每个 chunk 映射到 `{duration, forcePlaySnapshot}`；
-Σ(每 chunk 的 `next_tick` 数) 必须等于 `total_ticks`——本插件执行此完整性校验。
+Σ(每 chunk 的 `next_tick` 数) 必须等于 `total_ticks`——内置 skill 要求 Agent 在完整扫描后核对两者是否相等。
 
 ### chunk 二进制（`com.moulberry.flashback.io.ReplayWriter`）
 
@@ -146,15 +147,30 @@ Flashback chunk 开头带完整世界快照 → chunk 对齐切割天然无损�
 ## 架构
 
 ```
-index.js        Host 侧：4 个 agent 工具 + REST API（/api/mc-replay/*）
+index.js        Host 侧：8 个 agent 工具 + REST API（/api/mc-replay/*）
 client.js       Web 面板：时间轴拖选 / 预演 / 导出（React, 零构建）
-lib/zip.js      自研 ZIP 读写器：中央目录解析 + verbatim 字节搬运 + CRC32
+lib/zip.js      自研 ZIP 读写器：中央目录解析 + 原样搬运压缩字节 + CRC32 读写校验
 lib/flashback.js chunk 二进制解析：magic / 动作表 / 快照 / 动作流游标
 lib/replay.js   统一门面：格式探测、Flashback 与 ReplayMod 分析、缓存
 lib/trim.js     裁剪引擎：chunk 对齐计划 + marker 重映射 + metadata 重写
+lib/markers.js  marker 增删改：schema 校验 + 备份 + 重解析验证
+lib/splice.js   多段拼接：chunk 对齐 + marker 重映射 + 缓存保留
+lib/editor-state.js 摄像头关键帧读写（35 秒静默锁检 + 备份）
+lib/blocks.js   方块构成：解码区块缓存为逐区块直方图
+lib/output.js   输出路径：`.zip` / `.flashback` 默认命名 + 防覆盖源文件
+test/           node --test 合成回放回归测试（无外部依赖）
 ```
 
 零 npm 依赖，只用 `node:fs` / `node:zlib` / `node:crypto`。
+
+## 测试
+
+```powershell
+node --test
+```
+
+测试用合成的 Flashback 归档覆盖：解析、ZIP 写入/原样搬运、裁剪、marker、拼接、
+缓存发现、editor-state 场景写入与备份保留。
 
 ## Roadmap
 

@@ -391,7 +391,7 @@ export function apply(ctx) {
     description:
       'Add, change, or delete markers in a Flashback replay. Marker = {description, colour} '
       + 'keyed by tick. Edits are verified by re-parsing before they are applied; an in-place '
-      + 'edit keeps a .agent-backup copy of the original for rollback.',
+      + 'edit keeps a numbered .agent-backup copy (older backups are never overwritten) for rollback.',
     parameters: {
       path: { type: 'string', required: true, description: 'Absolute path to the Flashback replay archive.' },
       set: {
@@ -491,7 +491,7 @@ export function apply(ctx) {
       + 'track_entity (follow an entity), freeze (time freeze). '
       + 'SAFETY: the game autosaves this file every 30s and would overwrite foreign writes — '
       + 'writes are refused unless the file is quiescent for 35s. Close the in-game editor first. '
-      + 'An in-place write keeps a .agent-backup for rollback.',
+      + 'An in-place write keeps a numbered .agent-backup for rollback.',
     parameters: {
       editorStatePath: {
         type: 'string',
@@ -576,7 +576,8 @@ export function apply(ctx) {
     name: 'mc_replay_blocks',
     description:
       'Decode actual block composition from a Flashback replay: parses level chunk packets '
-      + 'in level_chunk_caches/ and reports per-chunk block histograms (which blocks, how many). '
+      + 'in level_chunk_cache / level_chunk_caches/ (all shards) and reports per-chunk block histograms '
+      + '(which blocks, how many). '
       + 'Requires the game version to be covered by the bundled state-id table '
       + '(ships with MC 26.1 data; newer blocks appear as unknown_state_N). '
       + 'The first N packets are usually the spawn area.',
@@ -595,8 +596,11 @@ export function apply(ctx) {
         ? Math.max(1, Math.min(64, Math.floor(args.maxPackets))) : 8;
       try {
         const result = scanBlocks(path, { maxPackets });
+        const cacheLabel = result.cacheEntries.length > 1
+          ? `${result.cacheEntries.length} cache shards (${result.cacheEntry}, ...)`
+          : result.cacheEntry;
         const lines = [
-          `Block scan: ${result.cacheEntry} (${(result.cacheBytes / 1024 / 1024).toFixed(1)} MB)`,
+          `Block scan: ${cacheLabel} (${(result.cacheBytes / 1024 / 1024).toFixed(1)} MB)`,
           `  decoded      ${result.decoded} chunk packet(s), ${result.skipped} skipped`,
           `  mapping      ${result.blockTable} — blocks added after MC 26.1 show as unknown_state_N`,
         ];

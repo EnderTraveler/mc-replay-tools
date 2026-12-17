@@ -72,6 +72,7 @@ The agent chains `mc_replay_find` → `mc_replay_inspect` → `mc_replay_trim`.
 | `mc_replay_marker` | Marker CRUD. In-place edits keep a backup; every write is re-parsed before it lands |
 | `mc_replay_splice` | Multi-segment splicing: cut out the middle / reorder ranges, markers remapped automatically |
 | `mc_replay_camera` | Camera keyframe read/write in the editor state JSON: camera (position), camera_orbit (orbit), track_entity (follow), freeze. The game autosaves that file every 30s — writes are locked while it was touched within 35s; close the in-game editor first |
+| `mc_replay_blocks` | Decode `level_chunk_cache` / `level_chunk_caches/` (all shards) chunk packets into per-chunk block histograms; mapping table is MC 26.1, newer blocks show as `unknown_state_N` |
 
 **Embedded skill**: the plugin registers a `mc-replay` skill (an operating
 manual) automatically. Once loaded, the agent follows the standard workflow
@@ -115,8 +116,8 @@ level_chunk_caches/<n>         split block caches
 ```
 
 The `chunks` table maps each chunk name to `{duration, forcePlaySnapshot}`;
-Σ(per-chunk `next_tick` counts) must equal `total_ticks` — this plugin
-performs that integrity check.
+Σ(per-chunk `next_tick` counts) must equal `total_ticks` — the embedded
+skill has the agent verify that equality after a full scan.
 
 ### Chunk binary (`com.moulberry.flashback.io.ReplayWriter`)
 
@@ -154,15 +155,30 @@ explicit error instead of producing a file the game cannot open.
 ## Architecture
 
 ```
-index.js        Host side: 4 agent tools + REST API (/api/mc-replay/*)
+index.js        Host side: 8 agent tools + REST API (/api/mc-replay/*)
 client.js       Web panel: drag-select timeline / preview / export (React, no build step)
 lib/zip.js      Hand-rolled ZIP reader/writer: central directory, verbatim raw copies, CRC32
 lib/flashback.js  chunk binary parser: magic / action table / snapshot / action cursor
 lib/replay.js   Unified facade: format detection, Flashback & ReplayMod analysis, caching
 lib/trim.js     Trim engine: chunk-aligned plan + marker remapping + metadata rewrite
+lib/markers.js  Marker CRUD: schema validation + backup + re-parse verification
+lib/splice.js   Multi-segment splicing: chunk alignment + marker rebase + cache passthrough
+lib/editor-state.js  Camera keyframe read/write (35s quiescence lock + backups)
+lib/blocks.js   Block composition: decode chunk caches into per-chunk histograms
+lib/output.js   Output paths: `.zip` / `.flashback` default naming + source-overwrite guard
+test/           `node --test` regression tests on synthetic replays (no external deps)
 ```
 
 Zero npm dependencies — only `node:fs` / `node:zlib` / `node:crypto`.
+
+## Tests
+
+```powershell
+node --test
+```
+
+Synthetic Flashback fixtures cover parsing, ZIP writing / verbatim raw copies, trimming,
+markers, splicing, cache discovery, and editor-state scene writes with backup retention.
 
 ## Roadmap
 
