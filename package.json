@@ -24,6 +24,11 @@
     "client.js",
     "lib",
     "locale",
+    "scripts",
+    "export-mp4.cmd",
+    "docs",
+    "README.md",
+    "README.en.md",
     "icon.svg",
     "cordis.patch.yml"
   ],
