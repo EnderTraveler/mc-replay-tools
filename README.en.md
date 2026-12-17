@@ -176,6 +176,8 @@ lib/flashback-bridge.js  Local authenticated FlashbackMCP bridge client (status 
 lib/output.js   Output paths: `.zip` / `.flashback` default naming + source-overwrite guard
 scripts/acceptance.mjs  Real-replay acceptance: temp outputs + tick-sum / source-hash invariants
 scripts/export-mp4.mjs  Resident-render-daemon export CLI: start the game once, export MP4 repeatedly
+scripts/export-wizard.mjs  Interactive wizard: pick replay + time range → auto-launch game → export
+scripts/launch-pcl.ps1    Launches Minecraft through PCL UI automation (used by the wizard)
 test/           `node --test` regression tests on synthetic replays (no external deps)
 docs/COMPATIBILITY.md  Verified DSH / MC version compatibility matrix
 ```
@@ -219,6 +221,16 @@ node scripts/export-mp4.mjs --help
 Without `--from-tick` / `--to-tick` the scene's `exportStartTicks..exportEndTicks` from the editor state is used.
 `--no-wait` starts rendering and returns; by default the CLI polls `status` until completion and verifies the output file.
 Measured: a 77.85 s 1920×1080@60fps H.264 + MP3 MP4 is ~196.9 MB.
+
+### Interactive wizard (auto-launches the game)
+
+Double-click `export-mp4.cmd` in the repo root, or run `node scripts/export-wizard.mjs`. The wizard lists every replay
+in the instance (duration, size, CAMERA keyframes, stored export range) and lets you choose the replay by number and
+enter the range as ticks (`1211`), `mm:ss`, `hh:mm:ss` or seconds (`30s`). It picks an output path under `exports/`
+(asks before overwriting), and if the FlashbackMCP bridge isn't reachable it launches Minecraft through the installed
+PCL Living Fork UI automation and waits for the bridge before opening the replay and starting the render. The range is
+half-open `[start, end)` in ticks. Defaults: 1920×1080@60fps H.264 with audio and no HUD; override with
+`--width/--height/--fps`, or use `--dry-run` to inspect the plan without launching.
 
 > Environment note: on this machine Minecraft 26.2's default Vulkan backend + Sodium crashed inside Flashback export
 > (`Cannot wait on a fence for the current submit`). Setting `preferredGraphicsBackend:"opengl"` in `options.txt`

@@ -168,6 +168,8 @@ lib/flashback-bridge.js  FlashbackMCP bridge 本机 HTTP 客户端（status / op
 lib/output.js   输出路径：`.zip` / `.flashback` 默认命名 + 防覆盖源文件
 scripts/acceptance.mjs  真实回放验收：临时输出 + tick 和 / 源文件哈希等不变量断言
 scripts/export-mp4.mjs  常驻渲染守护导出 CLI：游戏开一次，之后多次导出 MP4
+scripts/export-wizard.mjs  交互式导出向导：选录像/时间范围 → 自动启动游戏 → 导出
+scripts/launch-pcl.ps1    通过 PCL 的 UI 自动化启动 Minecraft（供向导调用）
 test/           node --test 合成回放回归测试（无外部依赖）
 docs/COMPATIBILITY.md  已验证的 DSH / MC 版本兼容矩阵
 ```
@@ -211,6 +213,25 @@ node scripts/export-mp4.mjs --help
 不带 `--from-tick` / `--to-tick` 时使用 editor state 里场景的 `exportStartTicks..exportEndTicks`；
 `--no-wait` 只启动渲染立即返回；默认轮询 `status` 直到完成并确认输出文件存在。
 实测 77.85 秒、1920×1080@60fps、H.264 + MP3 导出约 196.9 MB。
+
+### 交互向导（自动启动游戏）
+
+直接双击仓库根目录的 `export-mp4.cmd`，或在终端运行：
+
+```powershell
+node scripts/export-wizard.mjs
+```
+
+向导会列出实例里的所有录像（时长、大小、CAMERA 关键帧、已存的导出范围），让你：
+
+1. 输入序号选择录像
+2. 输入时间范围：直接用 tick（如 `1211`），或 `1:30`（分:秒）、`1:02:03`（时:分:秒）、`30s`（秒）
+3. 设置输出路径（默认在 `exports/`；文件已存在时会询问是否覆盖）
+4. 若游戏未运行，自动通过已安装的 PCL Living Fork 点击启动，等待 FlashbackMCP bridge 就绪
+5. 自动打开回放、按指定时间范围调用 Flashback 渲染，轮询到完成后汇报 MP4 路径
+
+默认以 1920×1080@60fps、H.264、带音频、隐藏 HUD 导出；可用 `--width 1280 --height 720 --fps 30` 等参数修改，或 `--dry-run` 只查看计划不启动游戏。
+导出的范围是 tick 半开区间 `[start, end)`。向导首次自动启动约需 1–2 分钟（PCL 本身约 76 秒）；游戏保持运行后，后续导出只需几秒到几分钟的渲染时间，不要每次关游戏。
 
 > 环境提醒：本机 Minecraft 26.2 默认 Vulkan 后端时，Sodium 的 Vulkan 渲染路径会让 Flashback 导出崩溃
 > （`Cannot wait on a fence for the current submit`）；在 `options.txt` 把

@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "export:mp4": "node scripts/export-mp4.mjs"
+    "export:mp4": "node scripts/export-mp4.mjs",
+    "export:wizard": "node scripts/export-wizard.mjs"
   },
   "engines": {
     "dsh": "^0.3.0-rc.3"

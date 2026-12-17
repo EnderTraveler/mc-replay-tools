@@ -87,6 +87,33 @@ It requires the game to be running (started once, kept open); it does not launch
 Minecraft. FlashbackMCP is an external third-party mod/server, not bundled in
 this repository.
 
+### Interactive wizard + auto-launch (tested)
+
+`scripts/export-wizard.mjs` lists the instance's replays from their metadata,
+shows duration/size/CAMERA keyframes/export range, lets the user pick an index
+and a tick/time range (ticks, `mm:ss`, `hh:mm:ss`, `30s`, `1m`), picks an output
+path and then runs the export CLI. `export-mp4.cmd` is a double-click wrapper.
+
+If the bridge is unreachable, the wizard runs `scripts/launch-pcl.ps1`, which
+uses Windows UI Automation on PCL Living Fork to dismiss update/changelog/crash
+dialogs, click **启动游戏** for `26.2-Fabric_0.19.3`, and wait for the Java
+window. It first waits out PCL's post-exit world backup (a launch attempted
+during backup is refused by PCL). Tested from a closed PCL/game state: auto
+launch took ~76 s until the Java window appeared; bridge became ready shortly
+after.
+
+The wizard was also exercised for a real short export (selection → range →
+output → export → poll): MC 26.2, ticks 1211..1241, 640x360@30 H.264 + MP3 →
+`wizard-short-export.mp4`, 867,788 bytes, exit 0. The full 1080p60 export above
+was produced with the same CLI invoked directly.
+
+Finally the **full auto-launch path** was tested end to end: with Minecraft
+closed, the wizard saw no bridge → ran `launch-pcl.ps1` → PCL launched
+`26.2-Fabric_0.19.3` → the wizard waited for the FlashbackMCP bridge (`state=menu`)
+→ opened the replay → exported ticks 1211..1231 at 640x360@30 (H.264 + MP3) →
+`wizard-auto-test.mp4`, 493,212 bytes, exit 0. No manual game interaction was
+needed beyond running the wizard.
+
 Run the same checks on any recording:
 
 ```powershell
