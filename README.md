@@ -227,11 +227,26 @@ node scripts/export-wizard.mjs
 1. 输入序号选择录像
 2. 输入时间范围：直接用 tick（如 `1211`），或 `1:30`（分:秒）、`1:02:03`（时:分:秒）、`30s`（秒）
 3. 设置输出路径（默认在 `exports/`；文件已存在时会询问是否覆盖）
-4. 若游戏未运行，自动通过已安装的 PCL Living Fork 点击启动，等待 FlashbackMCP bridge 就绪
+4. 若游戏未运行，自动通过已安装的 PCL 系列启动器点击启动，等待 FlashbackMCP bridge 就绪
 5. 自动打开回放、按指定时间范围调用 Flashback 渲染，轮询到完成后汇报 MP4 路径
 
 默认以 1920×1080@60fps、H.264、带音频、隐藏 HUD 导出；可用 `--width 1280 --height 720 --fps 30` 等参数修改，或 `--dry-run` 只查看计划不启动游戏。
-导出的范围是 tick 半开区间 `[start, end)`。向导首次自动启动约需 1–2 分钟（PCL 本身约 76 秒）；游戏保持运行后，后续导出只需几秒到几分钟的渲染时间，不要每次关游戏。
+导出的范围是 tick 半开区间 `[start, end)`。向导首次自动启动约需 1–2 分钟；游戏保持运行后，后续导出只需几秒到几分钟的渲染时间，不要每次关游戏。
+
+**自动启动兼容的启动器**（同一台机器装了多个时默认用 Living Fork；其他机器会自动探测 `.minecraft` 同级目录下可用的这几种）：
+
+- `PCL-Living-Fork-*.exe`（本机 1.6.2，原生 UI 按钮调用）
+- `Plain Craft Launcher 2.exe`（官方 PCL，实测 2.13.1.1）
+- `PCL2_CE_Release_x64.exe`（PCL2 CE，实测 2.15.0.0）
+
+也可以显式指定：
+
+```powershell
+node scripts/export-wizard.mjs --pcl-path "D:\mc\Plain Craft Launcher 2.exe"
+node scripts/export-wizard.mjs --pcl-path "D:\mc\PCL2_CE_Release_x64.exe"
+```
+
+自动启动要求启动器当前选中的实例名与向导的 `--game-dir` 目录名一致（默认 `26.2-Fabric_0.19.3`）；不一致会报错提示先选择一次。实例必须有 Flashback + FlashbackMCP 并开启过 MCP。
 
 > 环境提醒：本机 Minecraft 26.2 默认 Vulkan 后端时，Sodium 的 Vulkan 渲染路径会让 Flashback 导出崩溃
 > （`Cannot wait on a fence for the current submit`）；在 `options.txt` 把

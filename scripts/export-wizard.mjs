@@ -33,7 +33,9 @@ function usage() {
   console.log(`Usage: node scripts/export-wizard.mjs [options]
 
   --game-dir <dir>   Minecraft version directory (default: ${DEFAULT_GAME_DIR})
-  --pcl-path <exe>   PCL Living Fork executable used for auto-launch (default: ${DEFAULT_PCL})
+  --pcl-path <exe>   Launcher executable used for auto-launch. Supported: PCL Living Fork,
+                     official Plain Craft Launcher 2, PCL2 CE. Default: $PCL_EXE, else
+                     ${DEFAULT_PCL}, else the first supported launcher found beside .minecraft
   --width <N>        Video width (default 1920)
   --height <N>       Video height (default 1080)
   --fps <N>          Frame rate (default 60)
@@ -47,7 +49,7 @@ function usage() {
 function parseOptions(argv) {
   const opts = {
     gameDir: DEFAULT_GAME_DIR,
-    pclPath: DEFAULT_PCL,
+    pclPath: process.env.PCL_EXE || null,
     width: 1920,
     height: 1080,
     fps: 60,
@@ -79,6 +81,36 @@ function parseOptions(argv) {
     if (!Number.isFinite(opts[key]) || opts[key] <= 0) throw new Error(`${key} must be a positive number`);
   }
   return opts;
+}
+
+/** Find supported PCL launchers next to the .minecraft folder (e.g. D:\mc). */
+function findInstalledLaunchers(gameDir) {
+  const root = dirname(dirname(dirname(gameDir)));
+  let files = [];
+  try { files = readdirSync(root).filter((f) => /\.exe$/i.test(f)); } catch { return []; }
+  const families = [
+    ['living-fork', /^PCL-Living-Fork.*\.exe$/i],
+    ['official', /^Plain Craft Launcher(?: 2)?\.exe$/i],
+    ['ce', /^PCL2_CE.*\.exe$/i],
+  ];
+  const found = [];
+  for (const [kind, re] of families) {
+    for (const file of files) {
+      if (re.test(file)) found.push({ kind, path: join(root, file), name: file });
+    }
+  }
+  return found;
+}
+
+function pickLauncher(opts) {
+  if (opts.pclPath) return opts.pclPath;
+  if (existsSync(DEFAULT_PCL)) return DEFAULT_PCL;
+  const installed = findInstalledLaunchers(opts.gameDir);
+  const preferred = installed.find((l) => l.kind === 'living-fork')
+    ?? installed.find((l) => l.kind === 'official')
+    ?? installed.find((l) => l.kind === 'ce')
+    ?? installed[0];
+  return preferred?.path ?? DEFAULT_PCL;
 }
 
 function fmtDuration(seconds) {
@@ -262,10 +294,15 @@ async function main() {
     try { status = await flashbackStatus({ timeoutMs: 2500 }); } catch { /* not running */ }
     if (!status) {
       if (!opts.autoLaunch) { console.error('FlashbackMCP bridge 不可用，且已指定 --no-launch。请先启动游戏。'); process.exitCode = 1; return; }
-      console.log('游戏未运行，自动通过 PCL 启动 Minecraft...');
+      const launcherPath = pickLauncher(opts);
+      if (!existsSync(launcherPath)) {
+        console.error('游戏未运行，且没有找到可用的 PCL 启动器。请用 --pcl-path 指定 Plain Craft Launcher 2.exe / PCL2_CE_Release_x64.exe / PCL-Living-Fork。');
+        process.exitCode = 1; return;
+      }
+      console.log(`游戏未运行，自动通过启动器启动 Minecraft: ${launcherPath}`);
       const launch = spawnSync('powershell.exe', [
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(HERE, 'launch-pcl.ps1'),
-        '-PclPath', opts.pclPath, '-VersionName', basename(opts.gameDir),
+        '-PclPath', launcherPath, '-VersionName', basename(opts.gameDir),
       ], { stdio: 'inherit' });
       if (launch.status !== 0) { console.error(`自动启动失败（退出码 ${launch.status}）`); process.exitCode = launch.status || 1; return; }
       const deadline = Date.now() + 6 * 60_000;

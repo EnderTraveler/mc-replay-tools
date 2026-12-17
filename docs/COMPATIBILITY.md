@@ -114,6 +114,37 @@ closed, the wizard saw no bridge → ran `launch-pcl.ps1` → PCL launched
 `wizard-auto-test.mp4`, 493,212 bytes, exit 0. No manual game interaction was
 needed beyond running the wizard.
 
+### Launcher compatibility for auto-launch (tested 2026-12-17)
+
+`scripts/launch-pcl.ps1` supports three PCL-family launchers. The wizard uses
+`--pcl-path` when given; otherwise it prefers an installed
+`PCL-Living-Fork-*.exe`, then auto-detects `Plain Craft Launcher 2.exe` or
+`PCL2_CE*.exe` next to `.minecraft` (sibling of the versions folder).
+
+| Launcher | Version | UIA launch mechanism | Tested result (game closed) |
+|---|---|---|---|
+| PCL Living Fork | 1.6.2 | native `BtnLaunch` + `InvokePattern` | exit 0, ~76 s to Java window |
+| Plain Craft Launcher 2 (official) | 2.13.1.1 | `启动游戏` Text rect → foreground + one mouse click | exit 0, 49.4 s, bridge `state=menu` |
+| PCL2 Community Edition (`PCL2_CE_Release_x64.exe`) | 2.15.0.0 | same text-rect click | exit 0, 73.6 s, bridge `state=menu` |
+
+Notes from real runs:
+
+- Official PCL / CE expose the custom launch button only as a `Text` element
+  (`启动游戏`, automation id `LabText`), not an InvokePattern button. The helper
+  takes its `BoundingRectangle`, brings the launcher to the foreground
+  (`SetForegroundWindow`, restoring it if minimized), and sends a normal mouse
+  click at its center, then restores the cursor position.
+- PCL Living Fork starts `java.exe`; **PCL2 CE starts `javaw.exe`**. The helper
+  detects both names.
+- All three expose `LabVersion`; the helper checks it equals the target instance
+  (`--game-dir` basename, default `26.2-Fabric_0.19.3`) before clicking and
+  refuses with a clear message if another instance is selected.
+- Logs live under different files in `<launcher folder>\\PCL`
+  (`LF_log*.txt`, `Log*.txt`, `Log\\Launch-*.log`); the helper takes the newest
+  of those and waits out PCL's post-exit backup window before clicking.
+- `launch-pcl.ps1` is saved as UTF-8 with BOM so Windows PowerShell 5.1 reads
+  its Chinese UI strings (`启动游戏` etc.) correctly. Keep the BOM when editing.
+
 Run the same checks on any recording:
 
 ```powershell
