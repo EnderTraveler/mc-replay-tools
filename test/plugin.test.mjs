@@ -185,6 +185,10 @@ test('apply registers all eight tools and the tool wrappers work end to end', as
   const inspected = await byName.mc_replay_inspect.execute({ path });
   assert.equal(inspected.ok, true);
   assert.match(inspected.message, /Flashback replay/);
+  const fastInspect = await byName.mc_replay_inspect.execute({ path, scanChunks: false });
+  assert.equal(fastInspect.ok, true);
+  assert.match(fastInspect.message, /scan skipped/);
+  assert.doesNotMatch(fastInspect.message, /FAILED/);
   const detail = await byName.mc_replay_chunk.execute({ path, chunk: 'c0.flashback', maxActions: 10 });
   assert.equal(detail.ok, true);
   assert.equal(detail.detail.ticks, 6000);

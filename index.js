@@ -150,8 +150,13 @@ export function formatSummary(analysis) {
     }
     lines.push(`  chunks      ${analysis.chunks.length}`);
     for (const chunk of analysis.chunks) {
-      if (!chunk.ok) {
+      if (chunk.ok === false) {
         lines.push(`    ${chunk.name}  FAILED: ${chunk.error}`);
+        continue;
+      }
+      if (chunk.ok !== true) {
+        // scanChunks:false gives metadata-only chunk entries (no ticks/histogram yet).
+        lines.push(`    ${chunk.name}  ${chunk.size}B compressed ${chunk.compressedSize}B (scan skipped)`);
         continue;
       }
       const top = Object.entries(chunk.histogram).slice(0, 4)
