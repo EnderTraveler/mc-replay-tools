@@ -102,6 +102,7 @@ Settings → **MC Replay**:
 | Marker handling | in-range markers re-based onto the new timeline, out-of-range dropped — verified item by item |
 | Full-range trim round-trip | ratio = 1.000 |
 | ReplayMod 1.20.4 packet scan | 1,420 packets, last timestamp = `metaData.duration`, exact |
+| Trimmed file opened in-game | MC 26.2 / Flashback 0.43.1: `acceptance-trim-26.2-0-6000.zip` loaded without error after accepting the registry-mismatch notice (tested 2026-12-17) |
 
 ## Format reference (reverse-engineered, free to use)
 

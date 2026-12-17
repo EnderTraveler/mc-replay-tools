@@ -4,7 +4,7 @@
 
 | DSH version | Status | Evidence |
 |---|---|---|
-| `0.3.0-rc.3` | ✅ installed and live-verified in the `desktop` profile | `plugin_manager install_bundle` applied; all 9 `mc_replay_*` tools registered; `settings.section` occupant `mc-replay-tools` active; skill `mc-replay` loaded; live find/inspect/chunk/trim/marker/splice/blocks calls succeeded on synthetic + real recordings |
+| `0.3.0-rc.3` | ✅ installed and live-verified in the `desktop` profile | `plugin_manager install_bundle` applied; all 9 `mc_replay_*` tools registered; `settings.section` occupant `mc-replay-tools` active; skill `mc-replay` loaded; live find/inspect/chunk/trim/marker/splice/blocks/events calls succeeded on synthetic + real recordings |
 
 `package.json` declares `engines.dsh: "^0.3.0-rc.3"` so older DSH releases are
 refused by the loader instead of failing at runtime. CI runs the dependency-free
@@ -21,8 +21,17 @@ test suite on Node 20/22/24 (Linux + Windows); DSH itself is not started in CI.
 | ReplayMod 1.21.1, 980,828 packets, 31.8 MB | 767 | ✅ full scan; last timestamp 5,691,148 = duration | — | — | — | — | — |
 
 "✅" for trim/marker/splice/blocks means the acceptance run re-parsed the output
-and verified tick sums / marker round-trip; the trimmed files were **not** opened
-in the Minecraft client during this run.
+and verified tick sums / marker round-trip.
+
+**In-game check (MC 26.2):** `acceptance-trim-26.2-0-6000.zip` (the 6,000-tick
+trim of the 8,274-tick MC 26.2 recording) was opened in Minecraft 26.2 /
+Flashback 0.43.1 in the local desktop instance. The client showed a registry
+mismatch warning for `minecraft:sound_event` / `animated_mojang`; after choosing
+"I know what I'm doing!" the replay loaded without error (reported by the user).
+The trimmed metadata preserved `customNamespacesForRegistries` and all other
+registry/version fields unchanged — the warning comes from the current instance
+registry, not the trim. Splice outputs and the 26.3 trim remain re-parse verified
+only; a visual check of duration/timeline was not separately recorded.
 
 `mc_replay_events` decoding was additionally checked on real recordings:
 
