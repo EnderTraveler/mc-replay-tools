@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,9 +21,10 @@ import { trimFlashback } from '../lib/trim.js';
 import { editMarkers } from '../lib/markers.js';
 import { spliceFlashback } from '../lib/splice.js';
 import { scanBlocks, decodeChunkPacket, loadBlockTable, stateToName } from '../lib/blocks.js';
-import { writeKeyframes } from '../lib/editor-state.js';
+import { writeKeyframes, writeExportRange } from '../lib/editor-state.js';
 import { outputPathFor } from '../lib/output.js';
 import { extractEvents, extractChatEvents, chatComponentText } from '../lib/events.js';
+import { planVideoExport } from '../lib/export.js';
 
 // ── synthetic Flashback fixture ────────────────────────────────────────────
 
@@ -265,7 +266,7 @@ test('plugin entry imports cleanly (zip writer exports are present)', async () =
   assert.equal(typeof buildZip, 'function');
 });
 
-test('apply registers all nine tools and the tool wrappers work end to end', async (t) => {
+test('apply registers all ten tools and the tool wrappers work end to end', async (t) => {
   const { dir, path } = writeFixture(t);
   const mod = await import('../index.js');
   const tools = [];
@@ -282,7 +283,8 @@ test('apply registers all nine tools and the tool wrappers work end to end', asy
 
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
     'mc_replay_blocks', 'mc_replay_camera', 'mc_replay_chunk', 'mc_replay_events',
-    'mc_replay_find', 'mc_replay_inspect', 'mc_replay_marker', 'mc_replay_splice', 'mc_replay_trim',
+    'mc_replay_export', 'mc_replay_find', 'mc_replay_inspect', 'mc_replay_marker', 'mc_replay_splice',
+    'mc_replay_trim',
   ]);
   assert.equal(routes.length, 1);
   assert.equal(routes[0].path, '/api/mc-replay');
@@ -892,4 +894,77 @@ test('editor-state honours per-item scene, verifies writes, and keeps numbered b
     }),
     /scene index 9 out of range/,
   );
+});
+
+test('video export planner reads Flashback config and writes the export range safely', (t) => {
+  const dir = tempDir(t);
+  const stateDir = join(dir, 'flashback', 'editor_states');
+  const configDir = join(dir, 'config', 'flashback');
+  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(configDir, { recursive: true });
+  const file = join(stateDir, 'state.json');
+  const camera = (position) => ({
+    type: 'camera', position, yaw: 0, pitch: 0, roll: 0, interpolation_type: 'SMOOTH',
+  });
+  writeFileSync(file, JSON.stringify({
+    sceneIndex: 0,
+    usedByPaths: [],
+    scenes: [{
+      name: 'Export scene',
+      exportStartTicks: -1,
+      exportEndTicks: -1,
+      keyframeTracks: [{
+        keyframeType: 'CAMERA',
+        enabled: true,
+        keyframesByTick: { 100: camera([1, 2, 3]), 500: camera([4, 5, 6]) },
+      }],
+    }],
+  }));
+  writeFileSync(join(configDir, 'flashback.json'), JSON.stringify({
+    internalExport: {
+      resolution: [1280, 720],
+      framerate: [30],
+      container: 'MP4',
+      videoCodec: 'H264',
+      audioCodec: 'MP3',
+      recordAudio: false,
+      noGui: true,
+      ssaa: false,
+      defaultExportPath: dir,
+    },
+    exporting: { defaultExportFilename: '%date%T%time%', exportRenderDummyFrames: 0, useSystemFFmpeg: false },
+  }));
+
+  assert.throws(() => planVideoExport(file), /export range is not set/);
+  const preview = planVideoExport(file, { fromTick: 100, toTick: 500 });
+  assert.equal(preview.ticks, 400);
+  assert.equal(preview.durationSeconds, 20);
+  assert.equal(preview.framerate, 30);
+  assert.equal(preview.estimatedFrames, 600);
+  assert.deepEqual(preview.resolution, [1280, 720]);
+  assert.equal(preview.cameraKeyframes, 2);
+  assert.equal(preview.cameraKeyframesInRange, 2);
+  assert.equal(preview.configFound, true);
+  assert.equal(preview.recordAudio, false);
+  assert.equal(preview.rangeIsPersisted, false);
+  assert.ok(preview.suggestedOutput.endsWith('-t100-500.mp4'));
+
+  assert.throws(() => writeExportRange(file, { fromTick: 100, toTick: 500 }), /modified .*s ago/);
+  const wrote = writeExportRange(file, { fromTick: 100, toTick: 500, force: true });
+  assert.equal(wrote.exportStartTicks, 100);
+  assert.equal(wrote.exportEndTicks, 500);
+  assert.equal(wrote.previous.exportStartTicks, -1);
+  assert.ok(existsSync(wrote.backup));
+
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(saved.scenes[0].exportStartTicks, 100);
+  assert.equal(saved.scenes[0].exportEndTicks, 500);
+  assert.equal(saved.scenes[0].keyframeTracks[0].keyframesByTick['100'].type, 'camera');
+  assert.equal(saved.scenes[0].keyframeTracks[0].keyframesByTick['500'].position[2], 6);
+
+  const persisted = planVideoExport(file);
+  assert.equal(persisted.rangeIsPersisted, true);
+  assert.equal(persisted.fromTick, 100);
+  assert.equal(persisted.toTick, 500);
+  assert.throws(() => writeExportRange(file, { fromTick: 500, toTick: 100, force: true }), /empty export range/);
 });

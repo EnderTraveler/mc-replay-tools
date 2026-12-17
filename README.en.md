@@ -45,7 +45,7 @@ Plus a Web panel: drag-select a range on the timeline, preview the cut, export.
 | Find files | ✅ | ✅ |
 | Lossless trim | ✅ | 🚧 planned |
 | Marker editing | ✅ | 🚧 planned |
-| MP4 export | 🚧 planned (needs in-game rendering) | 🚧 planned |
+| MP4 export | 🚧 plugin-side export planning supported; actual encoding uses in-game Flashback Export | 🚧 planned |
 
 ## Quick start
 
@@ -74,6 +74,7 @@ The agent chains `mc_replay_find` → `mc_replay_inspect` → `mc_replay_trim`.
 | `mc_replay_camera` | Camera keyframe read/write in the editor state JSON: camera (position), camera_orbit (orbit), track_entity (follow), freeze. The game autosaves that file every 30s — writes are locked while it was touched within 35s; close the in-game editor first |
 | `mc_replay_blocks` | Decode `level_chunk_cache` / `level_chunk_caches/` (all shards) chunk packets into per-chunk block histograms; picks the MC 26.1 / 26.2 / 26.3 state-id table from the replay protocol, unknown ids show as `unknown_state_N` |
 | `mc_replay_events` | Extract events from Flashback replays (MC 26.1–26.3) with tick and seconds: `system_chat` (player chat lines, join/leave and death notices, command feedback), signed `player_chat` (sender + plain message), `player_info` ADD_PLAYER (`player_list_add`) and `player_remove` (`player_list_remove`); supports `fromTick` / `toTick` and `limit` / `offset`. Player-list events reflect the client's tab list, not a definite connection state |
+| `mc_replay_export` | Build a Flashback video export plan from an editor state: scene, export tick range, duration/frame estimate, resolution/fps/container/codec from Flashback config, suggested output path and CAMERA keyframe counts; `execute:true` + `fromTick`/`toTick` safely writes the scene In/Out range (backup + re-parse verification). **It does not encode/render** — MP4 output is still produced by in-game Flashback Export |
 
 **Embedded skill**: the plugin registers a `mc-replay` skill (an operating
 manual) automatically. Once loaded, the agent follows the standard workflow
@@ -158,7 +159,7 @@ explicit error instead of producing a file the game cannot open.
 ## Architecture
 
 ```
-index.js        Host side: 9 agent tools + REST API (/api/mc-replay/*)
+index.js        Host side: 10 agent tools + REST API (/api/mc-replay/*)
 client.js       Web panel: drag-select timeline / preview / export (React, no build step)
 lib/zip.js      Hand-rolled ZIP reader/writer: on-demand entry reads (no whole-archive buffering), verbatim raw copies, CRC32
 lib/flashback.js  chunk binary parser: magic / action table / snapshot / action cursor
@@ -170,6 +171,7 @@ lib/editor-state.js  Camera keyframe read/write (35s quiescence lock + backups)
 lib/blocks.js   Block composition: decode chunk caches into per-chunk histograms
 lib/nbt.js      Network NBT reader (unnamed root + all tag types, bounds-checked)
 lib/events.js   Event extraction: system_chat / player_chat / player_info / player_remove
+lib/export.js   Video export planning: Flashback config + editor-state export range + frame/output suggestion
 lib/output.js   Output paths: `.zip` / `.flashback` default naming + source-overwrite guard
 scripts/acceptance.mjs  Real-replay acceptance: temp outputs + tick-sum / source-hash invariants
 test/           `node --test` regression tests on synthetic replays (no external deps)
@@ -208,7 +210,8 @@ See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for the matrix and measured r
 - [x] Camera keyframes (camera / camera_orbit / track_entity / freeze; other types pending source confirmation)
 - [x] Chat and player-list events (`mc_replay_events`: MC 26.1–26.3 `system_chat` NBT, signed `player_chat`, `player_info` ADD_PLAYER and `player_remove`, with tick filter and paging)
 - [ ] Live camera preview (needs a game-side bridge; FlashbackMCP evaluation planned)
-- [ ] MP4 export (planned route: plugin orchestrates, in-game Flashback renders — needs game-side cooperation)
+- [x] MP4 export planning (`mc_replay_export`: export plan, reads Flashback config, safely writes scene export range)
+- [ ] Automatic MP4 encoding (for now start rendering manually in the in-game Flashback Export dialog; auto-trigger needs a game-side bridge/UI automation)
 - [ ] ReplayMod (.mcpr) trimming (requires per-packet retiming; large effort)
 - [ ] Protocol-level parsing (chat, entity positions, etc.; needs per-version protocol tables)
 

@@ -4,7 +4,7 @@
 
 | DSH version | Status | Evidence |
 |---|---|---|
-| `0.3.0-rc.3` | ✅ installed and live-verified in the `desktop` profile | `plugin_manager install_bundle` applied; all 9 `mc_replay_*` tools registered; `settings.section` occupant `mc-replay-tools` active; skill `mc-replay` loaded; live find/inspect/chunk/trim/marker/splice/blocks/events calls succeeded on synthetic + real recordings |
+| `0.3.0-rc.3` | ✅ installed and live-verified in the `desktop` profile | `plugin_manager install_bundle` applied; all 10 `mc_replay_*` tools registered; `settings.section` occupant `mc-replay-tools` active; skill `mc-replay` loaded; live find/inspect/chunk/trim/marker/splice/blocks/events/export calls succeeded on synthetic + real inputs |
 
 `package.json` declares `engines.dsh: "^0.3.0-rc.3"` so older DSH releases are
 refused by the loader instead of failing at runtime. CI runs the dependency-free
@@ -44,6 +44,14 @@ Scope: `system_chat`, signed `player_chat` (synthetic fixture covered; real
 recordings contained none), `player_info` ADD_PLAYER and `player_remove`. A
 player-list event is the client's tab-list view, not proof of real connection
 state. Unknown translation keys fall back to `key[args]` text.
+
+**Export planning (MC 26.2 / Flashback 0.43.1):** run on the user's real editor
+state (`0c9a…json`, 2 CAMERA keyframes at ticks 1211 and 2768, export range
+unset). Preview with `fromTick=1211,toTick=2768` reported 1557 ticks = 77.85 s,
+~4,671 frames at 60 fps, 1920x1080 MP4/H264 (MP3 audio), config found, output
+suggestion under the configured export directory. Preview left the editor-state
+hash/mtime and the `-1..-1` export range unchanged. Actual MP4 rendering has not
+been run/validated yet; it is done by Flashback's in-game Export dialog.
 
 Run the same checks on any recording:
 

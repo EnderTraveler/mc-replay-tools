@@ -13,10 +13,11 @@ import { analyzeReplay, inspectChunk, REPLAY_KIND } from './lib/replay.js';
 import { planFlashbackTrim, trimFlashback } from './lib/trim.js';
 import { editMarkers } from './lib/markers.js';
 import { planFlashbackSplice, spliceFlashback } from './lib/splice.js';
-import { readEditorState, writeKeyframes } from './lib/editor-state.js';
+import { readEditorState, writeKeyframes, writeExportRange } from './lib/editor-state.js';
 import { scanBlocks } from './lib/blocks.js';
 import { registerReplaySkill } from './lib/skill.js';
 import { extractEvents } from './lib/events.js';
+import { planVideoExport } from './lib/export.js';
 
 export const name = 'mc-replay-tools';
 export const inject = ['tools', 'webServer', 'skills'];
@@ -399,6 +400,70 @@ export function apply(ctx) {
       }
     },
   }), 'mc-replay-tools.events');
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'mc_replay_export',
+    description:
+      'Plan a Flashback video export from an editor-state scene. Reads Flashback config (resolution, fps, codec, output dir), '
+      + 'computes duration/frame estimate from the scene export tick range, and suggests an output path. '
+      + 'With execute:true and fromTick/toTick it also writes that In/Out range into the scene (safe backup + verification; '
+      + 'requires the game closed / file quiescent unless force). IMPORTANT: this tool does NOT render or encode the video — '
+      + 'actual MP4 rendering is performed in-game by Flashback (open replay in editor -> Export).',
+    parameters: {
+      editorStatePath: { type: 'string', required: true, description: 'Absolute path to the editor state JSON (<uuid>.json).' },
+      scene: { type: 'number', description: 'Scene index (default: state.sceneIndex ?? 0).' },
+      fromTick: { type: 'number', description: 'Export start tick (inclusive). Required when execute:true.' },
+      toTick: { type: 'number', description: 'Export end tick (exclusive). Required when execute:true.' },
+      execute: { type: 'boolean', description: 'Write fromTick/toTick into scene.exportStartTicks/exportEndTicks (default false = preview only).' },
+      output: { type: 'string', description: 'Suggested video output path (planner only; Flashback export dialog chooses the real file).' },
+      force: { type: 'boolean', description: 'Bypass the 35s quiescence lock when writing the range (only if the game is closed).' },
+    },
+    output: textOutput((value) => value.message),
+    async execute(args = {}) {
+      const path = resolve(String(args.editorStatePath ?? ''));
+      if (!existsSync(path)) return { ok: false, message: `Editor state not found: ${path}` };
+      const scene = Number.isFinite(args.scene) ? Math.floor(args.scene) : undefined;
+      const hasFrom = args.fromTick !== undefined && args.fromTick !== null;
+      const hasTo = args.toTick !== undefined && args.toTick !== null;
+      if (hasFrom !== hasTo) return { ok: false, message: 'pass both fromTick and toTick (or neither to use the scene export range)' };
+      const fromTick = hasFrom ? Number(args.fromTick) : undefined;
+      const toTick = hasTo ? Number(args.toTick) : undefined;
+      try {
+        let wroteRange = null;
+        if (args.execute === true) {
+          if (!hasFrom) throw new Error('execute:true requires fromTick and toTick');
+          wroteRange = writeExportRange(path, {
+            fromTick, toTick, scene, force: args.force === true,
+          });
+        }
+        const plan = planVideoExport(path, {
+          scene,
+          ...(hasFrom ? { fromTick, toTick } : {}),
+          ...(typeof args.output === 'string' && args.output.trim() ? { output: args.output.trim() } : {}),
+        });
+        const lines = [
+          `Video export plan: ${path}`,
+          `  scene        [${plan.sceneIndex}] ${plan.sceneName ?? ''} · CAMERA tracks ${plan.cameraTracks} · keyframes ${plan.cameraKeyframes} (in range ${plan.cameraKeyframesInRange})`,
+          `  range        tick ${plan.fromTick}..${plan.toTick} · ${plan.ticks} ticks = ${plan.durationSeconds.toFixed(2)}s`,
+          `  video        ~${plan.estimatedFrames} frames @ ${plan.framerate} fps · ${plan.resolution[0]}x${plan.resolution[1]} · ${plan.container} / ${plan.videoCodec}`
+            + (plan.recordAudio ? ` · audio ${plan.audioCodec}` : ' · no audio') + (plan.ssaa ? ' · SSAA' : ''),
+          `  output       suggested: ${plan.suggestedOutput}`,
+          `  config       ${plan.configPath} (${plan.configFound ? 'found' : 'not found, defaults used'})`,
+        ];
+        for (const warning of plan.warnings) lines.push(`  warning      ${warning}`);
+        if (wroteRange) {
+          lines.push(`  range saved  scene ${wroteRange.sceneIndex} export tick ${wroteRange.exportStartTicks}..${wroteRange.exportEndTicks}`);
+          if (wroteRange.backup) lines.push(`  backup       ${wroteRange.backup}`);
+        } else if (!plan.rangeIsPersisted) {
+          lines.push('  note         preview only — pass execute:true to persist fromTick/toTick into the scene export range');
+        }
+        lines.push('  renderer     Flashback in-game export — this tool does NOT render; open the replay in the Flashback editor and use Export.');
+        return { ok: true, result: { ...plan, wroteRange }, message: lines.join('\n') };
+      } catch (error) {
+        return { ok: false, message: `Export plan failed: ${error.message}` };
+      }
+    },
+  }), 'mc-replay-tools.export');
 
   ctx.effect(() => ctx.tools.register({
     name: 'mc_replay_trim',

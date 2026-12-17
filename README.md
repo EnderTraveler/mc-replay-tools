@@ -44,7 +44,7 @@ directly from your DeepSeek Harness agent, with zero dependencies.
 | 找到文件 | ✅ | ✅ |
 | 无损裁剪 | ✅ | 🚧 计划中 |
 | marker 编辑 | ✅ | 🚧 计划中 |
-| MP4 导出 | 🚧 计划中（需游戏渲染配合） | 🚧 计划中 |
+| MP4 导出 | 🚧 插件侧导出编排已支持；实际编码需游戏内 Flashback Export | 🚧 计划中 |
 
 ## 快速开始
 
@@ -73,6 +73,7 @@ Agent 会依次调用 `mc_replay_find` → `mc_replay_inspect` → `mc_replay_tr
 | `mc_replay_camera` | 摄像头关键帧读写（编辑器 editor_states JSON）：camera 定点/ camera_orbit 环绕/ track_entity 跟拍/ freeze 定格。游戏 30 秒自动保存该文件——写入前有 35 秒静默锁检，需先关闭游戏内编辑器 |
 | `mc_replay_blocks` | 从 `level_chunk_cache` / `level_chunk_caches/`（全部 shard）解码区块包，输出逐区块方块直方图；按回放协议选择 MC 26.1 / 26.2 / 26.3 映射表，表外 state id 显示为 `unknown_state_N` |
 | `mc_replay_events` | 从 Flashback（MC 26.1–26.3）解码事件，带 tick 与秒数：`system_chat`（玩家聊天、进退服与死亡提示、命令反馈）、签名 `player_chat`（发送者 + 明文）、`player_info` ADD_PLAYER（`player_list_add`）与 `player_remove`（`player_list_remove`）；支持 `fromTick` / `toTick` 与 `limit` / `offset`。玩家列表代表客户端 tab 列表变化，不等同于确定的连接状态 |
+| `mc_replay_export` | 从 editor state 生成 Flashback 视频导出计划：场景、导出 tick 范围、时长/帧数估算、Flashback 配置里的分辨率/fps/容器/编码器、输出路径建议、CAMERA 关键帧统计；`execute:true` + `fromTick`/`toTick` 会把 In/Out 范围安全写入场景（备份 + 重解析验证）。**不负责实际编码/渲染**，MP4 仍由游戏内 Flashback Export 生成 |
 
 **自带 skill**：插件内置一个 `mc-replay` skill（操作手册），Agent 加载后即掌握
 标准工作流（找→析→钻→剪，先预演再执行）、"从动作数据可以诚实地推断什么 /
@@ -150,7 +151,7 @@ Flashback chunk 开头带完整世界快照 → chunk 对齐切割天然无损�
 ## 架构
 
 ```
-index.js        Host 侧：9 个 agent 工具 + REST API（/api/mc-replay/*）
+index.js        Host 侧：10 个 agent 工具 + REST API（/api/mc-replay/*）
 client.js       Web 面板：时间轴拖选 / 预演 / 导出（React, 零构建）
 lib/zip.js      自研 ZIP 读写器：按需读取条目字节（不整包读入内存）+ 原样搬运压缩字节 + CRC32 读写校验
 lib/flashback.js chunk 二进制解析：magic / 动作表 / 快照 / 动作流游标
@@ -162,6 +163,7 @@ lib/editor-state.js 摄像头关键帧读写（35 秒静默锁检 + 备份）
 lib/blocks.js   方块构成：解码区块缓存为逐区块直方图
 lib/nbt.js      网络 NBT 读取器（命名省略的根 + 全部标签类型，带边界检查）
 lib/events.js   事件提取：system_chat / player_chat / player_info / player_remove
+lib/export.js   视频导出计划：Flashback 配置 + editor state 导出范围 + 帧数/输出建议
 lib/output.js   输出路径：`.zip` / `.flashback` 默认命名 + 防覆盖源文件
 scripts/acceptance.mjs  真实回放验收：临时输出 + tick 和 / 源文件哈希等不变量断言
 test/           node --test 合成回放回归测试（无外部依赖）
@@ -200,7 +202,8 @@ node scripts/acceptance.mjs <replay> [<replay> ...] --report acceptance.json
 - [x] 方块构成解析（`mc_replay_blocks`：解码 level_chunk_caches 区块包 → 逐区块方块直方图；按协议选择 MC 26.1 / 26.2 / 26.3 映射表，表外 state id 显示为 unknown_state_N）
 - [x] 聊天与玩家列表事件（`mc_replay_events`：MC 26.1–26.3 的 `system_chat` NBT、签名 `player_chat`、`player_info` ADD_PLAYER 与 `player_remove`，带 tick 过滤与分页）
 - [ ] 摄像头实时预览（需游戏侧 bridge，计划评估 FlashbackMCP）
-- [ ] MP4 导出（计划走"插件编排 + 游戏内 Flashback 渲染"路线，需要游戏侧配合）
+- [x] MP4 导出编排（`mc_replay_export`：导出计划、读取 Flashback 配置、安全写入 scene 导出范围）
+- [ ] MP4 实际编码自动化（当前需在游戏内 Flashback Export 对话框手动开始渲染；自动触发需要游戏侧 bridge/UI 自动化）
 - [ ] ReplayMod (.mcpr) 裁剪（需逐包重写时间轴，工程量大）
 - [ ] 更多协议级解析（聊天文本、实体列表等字段级内容）
 
