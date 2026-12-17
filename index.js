@@ -16,6 +16,7 @@ import { planFlashbackSplice, spliceFlashback } from './lib/splice.js';
 import { readEditorState, writeKeyframes } from './lib/editor-state.js';
 import { scanBlocks } from './lib/blocks.js';
 import { registerReplaySkill } from './lib/skill.js';
+import { extractChatEvents } from './lib/events.js';
 
 export const name = 'mc-replay-tools';
 export const inject = ['tools', 'webServer', 'skills'];
@@ -352,6 +353,53 @@ export function apply(ctx) {
   }), 'mc-replay-tools.chunk');
 
   ctx.effect(() => ctx.tools.register({
+    name: 'mc_replay_events',
+    description:
+      'Extract chat / system messages from a Flashback replay (MC 26.1-26.3) with tick and timestamp. '
+      + 'Decodes clientbound system_chat packets (player chat lines, join/leave notices, death messages, command feedback). '
+      + 'Action-bar messages are skipped; signed player_chat and player list packets are reported but not decoded yet. '
+      + 'Supports fromTick/toTick filtering and limit/offset paging.',
+    parameters: {
+      path: { type: 'string', required: true, description: 'Absolute path to the Flashback replay archive.' },
+      fromTick: { type: 'number', description: 'Only include events at or after this tick (default 0).' },
+      toTick: { type: 'number', description: 'Only include events at or before this tick (default end).' },
+      limit: { type: 'number', description: 'Maximum events to return, default 50, max 500.' },
+      offset: { type: 'number', description: 'Offset into the filtered event list (default 0).' },
+    },
+    output: textOutput((value) => value.message),
+    async execute(args = {}) {
+      const path = resolve(String(args.path ?? ''));
+      if (!existsSync(path)) return { ok: false, message: `File not found: ${path}` };
+      const limit = Number.isFinite(args.limit) ? Math.max(1, Math.min(500, Math.floor(args.limit))) : 50;
+      const offset = Number.isFinite(args.offset) ? Math.max(0, Math.floor(args.offset)) : 0;
+      const fromTick = Number.isFinite(args.fromTick) ? Math.max(0, Math.floor(args.fromTick)) : undefined;
+      const toTick = Number.isFinite(args.toTick) ? Math.max(0, Math.floor(args.toTick)) : undefined;
+      try {
+        const result = extractChatEvents(path, { fromTick, toTick, limit, offset });
+        const lines = [
+          `Chat events: ${path}`,
+          `  replay       Flashback protocol ${result.protocolVersion} · ${result.totalTicks} ticks · ${result.scannedChunks} chunks scanned`,
+          `  events       ${result.total} total, showing ${result.events.length}`
+            + (result.truncated ? ` (more available; offset ${offset + result.events.length})` : ''),
+        ];
+        if (result.skippedActionBars > 0) lines.push(`  skipped      ${result.skippedActionBars} action-bar message(s)`);
+        if (result.malformedChatPackets > 0) lines.push(`  malformed    ${result.malformedChatPackets} system_chat packet(s) could not be decoded`);
+        if (result.unsupportedPlayerChatPackets > 0) {
+          lines.push(`  note         ${result.unsupportedPlayerChatPackets} signed player_chat packet(s) are not decoded yet`);
+        }
+        for (const event of result.events) {
+          const seconds = (event.tick / 20).toFixed(2);
+          lines.push(`  [tick ${event.tick} · ${seconds}s] ${event.text}`);
+        }
+        if (result.events.length === 0 && result.total === 0) lines.push('  (no matching chat events)');
+        return { ok: true, result, message: lines.join('\n') };
+      } catch (error) {
+        return { ok: false, message: `Event extraction failed: ${error.message}` };
+      }
+    },
+  }), 'mc-replay-tools.events');
+
+  ctx.effect(() => ctx.tools.register({
     name: 'mc_replay_trim',
     description:
       'Trim a Flashback replay to a tick range and write a new archive the game can open. '
@@ -670,6 +718,17 @@ export function apply(ctx) {
           const path = requireFilePath(url.searchParams.get('path'));
           const analysis = userInput(() => analyzeCached(path, { scanChunks: url.searchParams.get('fast') !== '1' }));
           return send(res, 200, { ok: true, analysis });
+        }
+
+        // Chat/system events: GET ?path=&from=&to=&limit=&offset=
+        if (req.method === 'GET' && route === '/api/mc-replay/events') {
+          const path = requireFilePath(url.searchParams.get('path'));
+          const fromTick = finiteNumber(url.searchParams.get('from'), 'from', undefined);
+          const toTick = finiteNumber(url.searchParams.get('to'), 'to', undefined);
+          const limit = Math.max(1, Math.min(500, Math.floor(finiteNumber(url.searchParams.get('limit'), 'limit', 50))));
+          const offset = Math.max(0, Math.floor(finiteNumber(url.searchParams.get('offset'), 'offset', 0)));
+          const result = userInput(() => extractChatEvents(path, { fromTick, toTick, limit, offset }));
+          return send(res, 200, { ok: true, result });
         }
 
         // Trim preview: chunk-aligned plan, nothing written.

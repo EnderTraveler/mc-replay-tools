@@ -166,6 +166,15 @@ window.__ModuleLoader__.load({
           });
           return readJson(res);
         },
+        async events(path, fromTick, toTick, limit = 50, offset = 0) {
+          const params = new URLSearchParams({
+            path, limit: String(limit), offset: String(offset),
+          });
+          if (fromTick !== undefined) params.set('from', String(fromTick));
+          if (toTick !== undefined) params.set('to', String(toTick));
+          const res = await fetch(`/api/mc-replay/events?${params.toString()}`);
+          return readJson(res);
+        },
       }), []);
     }
 
@@ -681,6 +690,80 @@ window.__ModuleLoader__.load({
                   : `error: ${chunk.error}`))))));
     }
 
+    /**
+     * Read-only chat/system message list. The Host decodes system_chat NBT for
+     * MC 26.1-26.3; other protocols/providers simply don't show this panel.
+     */
+    function EventsPanel({ analysis, api }) {
+      const supported = analysis.kind === 'flashback'
+        && [775, 776, 777].includes(Number(analysis.metadata?.protocolVersion));
+      const [state, setState] = React.useState({
+        status: 'idle', events: [], total: 0, offset: 0, truncated: false,
+        skipped: 0, malformed: 0, unsupported: 0, error: '',
+      });
+
+      React.useEffect(() => {
+        setState({
+          status: 'idle', events: [], total: 0, offset: 0, truncated: false,
+          skipped: 0, malformed: 0, unsupported: 0, error: '',
+        });
+      }, [analysis.path]);
+
+      async function load(offset) {
+        setState((previous) => ({ ...previous, status: 'loading', error: '' }));
+        try {
+          const result = await api.events(analysis.path, undefined, undefined, 100, offset);
+          if (!result.ok) throw new Error(result.error ?? 'events failed');
+          setState({
+            status: 'ready',
+            events: result.result.events,
+            total: result.result.total,
+            offset: result.result.offset,
+            truncated: result.result.truncated,
+            skipped: result.result.skippedActionBars,
+            malformed: result.result.malformedChatPackets,
+            unsupported: result.result.unsupportedPlayerChatPackets,
+            error: '',
+          });
+        } catch (error) {
+          setState((previous) => ({ ...previous, status: 'error', error: String(error.message ?? error) }));
+        }
+      }
+
+      if (!supported) return null;
+      const busy = state.status === 'loading';
+      return h('div', { className: 'mrt-card' },
+        h('div', { className: 'mrt-head', style: { marginBottom: '8px' } },
+          h('div', { className: 'mrt-note', style: { flex: 1 } },
+            state.status === 'ready' ? `聊天 / 系统消息（${state.total} 条）` : '聊天 / 系统消息'),
+          h('button', {
+            type: 'button', className: 'mrt-btn', disabled: busy,
+            onClick: () => load(state.status === 'ready' ? state.offset + state.events.length : 0),
+          }, busy ? '读取中…' : (state.status === 'ready' && state.truncated ? '加载更多' : '读取消息'))),
+        state.error ? h('div', { className: 'mrt-err' }, state.error) : null,
+        state.status === 'idle'
+          ? h('div', { className: 'mrt-note' }, '按需解码聊天、进退服/死亡提示与命令反馈（MC 26.1–26.3）')
+          : null,
+        state.status === 'ready' && state.events.length > 0
+          ? h('div', { className: 'mrt-scroll' },
+            state.events.map((event, index) => h('div', {
+              key: `${event.tick}-${index}`,
+              className: 'mrt-note',
+              style: { padding: '4px 2px', borderBottom: '1px solid var(--dsw-alias-border-l1)' },
+            },
+              h('span', { className: 'mrt-mono' }, `${formatDuration(event.timeSeconds)} · tick ${event.tick}`),
+              '  ', event.text)))
+          : null,
+        state.status === 'ready' && state.events.length === 0
+          ? h('div', { className: 'mrt-empty' }, '没有聊天 / 系统消息')
+          : null,
+        state.status === 'ready' && (state.skipped || state.malformed || state.unsupported)
+          ? h('div', { className: 'mrt-note', style: { marginTop: '6px' } },
+            `跳过 action-bar ${state.skipped} 条 · 解析失败 ${state.malformed} 条`
+            + (state.unsupported ? ` · 未解码签名 player_chat ${state.unsupported} 条` : ''))
+          : null);
+    }
+
     function ReplayDetail({ analysis, api, reload }) {
       const meta = analysis.metadata ?? {};
       const isFlashback = analysis.kind === 'flashback';
@@ -725,6 +808,10 @@ window.__ModuleLoader__.load({
 
         isFlashback
           ? h(MarkerPanel, { analysis, api, onChanged: () => reload(analysis.path) })
+          : null,
+
+        isFlashback
+          ? h(EventsPanel, { analysis, api })
           : null,
 
         isFlashback && analysis.chunks.some((c) => c.ok)

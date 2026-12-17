@@ -23,6 +23,7 @@ import { spliceFlashback } from '../lib/splice.js';
 import { scanBlocks, decodeChunkPacket, loadBlockTable, stateToName } from '../lib/blocks.js';
 import { writeKeyframes } from '../lib/editor-state.js';
 import { outputPathFor } from '../lib/output.js';
+import { extractChatEvents, chatComponentText } from '../lib/events.js';
 
 // ── synthetic Flashback fixture ────────────────────────────────────────────
 
@@ -156,6 +157,38 @@ function flashbackChunk(ticks) {
   return Buffer.concat(parts);
 }
 
+/** Same chunk stream as flashbackChunk, with extra game_packet payloads at chosen ticks. */
+function flashbackChunkWithPackets(ticks, packetsAtTick) {
+  const parts = [u32be(0xd780e884), Buffer.from([ACTION_NAMES.length])];
+  for (const action of ACTION_NAMES) {
+    const raw = Buffer.from(action, 'utf8');
+    parts.push(Buffer.from([raw.length]), raw);
+  }
+  const snapshot = Buffer.concat([Buffer.from([2]), u32be(2), Buffer.from('{}')]);
+  parts.push(u32be(snapshot.length), snapshot);
+  for (let i = 0; i < ticks; i += 1) {
+    parts.push(Buffer.from([0]), u32be(0)); // next_tick
+    for (const payload of packetsAtTick(i) ?? []) {
+      parts.push(Buffer.from([1]), u32be(payload.length), payload); // game_packet
+    }
+  }
+  return Buffer.concat(parts);
+}
+
+function nbtString(value) {
+  const bytes = Buffer.from(value, 'utf8');
+  const length = Buffer.alloc(2);
+  length.writeUInt16BE(bytes.length, 0);
+  return Buffer.concat([length, bytes]);
+}
+
+/** Network-NBT chat component: {text: "..."} (root compound, unnamed). */
+function nbtTextComponent(text) {
+  return Buffer.concat([
+    Buffer.from([10, 8]), nbtString('text'), nbtString(text), Buffer.from([0]),
+  ]);
+}
+
 /** 3 chunks × 6000 ticks = 18000 ticks, markers at 100 / 6100 / 12100. */
 function makeFixture() {
   const counts = [6000, 6000, 6000];
@@ -232,7 +265,7 @@ test('plugin entry imports cleanly (zip writer exports are present)', async () =
   assert.equal(typeof buildZip, 'function');
 });
 
-test('apply registers all eight tools and the tool wrappers work end to end', async (t) => {
+test('apply registers all nine tools and the tool wrappers work end to end', async (t) => {
   const { dir, path } = writeFixture(t);
   const mod = await import('../index.js');
   const tools = [];
@@ -248,8 +281,8 @@ test('apply registers all eight tools and the tool wrappers work end to end', as
   mod.apply(ctx);
 
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
-    'mc_replay_blocks', 'mc_replay_camera', 'mc_replay_chunk', 'mc_replay_find',
-    'mc_replay_inspect', 'mc_replay_marker', 'mc_replay_splice', 'mc_replay_trim',
+    'mc_replay_blocks', 'mc_replay_camera', 'mc_replay_chunk', 'mc_replay_events',
+    'mc_replay_find', 'mc_replay_inspect', 'mc_replay_marker', 'mc_replay_splice', 'mc_replay_trim',
   ]);
   assert.equal(routes.length, 1);
   assert.equal(routes[0].path, '/api/mc-replay');
@@ -289,6 +322,9 @@ test('apply registers all eight tools and the tool wrappers work end to end', as
   });
   assert.equal(marker.ok, true);
   assert.match(marker.message, /Markers updated/);
+  const events = await byName.mc_replay_events.execute({ path });
+  assert.equal(events.ok, true);
+  assert.equal(events.result.total, 0);
 });
 
 test('REST routes validate input and return JSON errors instead of throwing', async (t) => {
@@ -316,6 +352,13 @@ test('REST routes validate input and return JSON errors instead of throwing', as
   const okAnalyze = await callRoute(handler, { url: `/api/mc-replay/analyze?path=${q}&fast=1` });
   assert.equal(okAnalyze.status, 200);
   assert.equal(okAnalyze.body.analysis.kind, 'flashback');
+
+  const events = await callRoute(handler, { url: `/api/mc-replay/events?path=${q}&limit=10` });
+  assert.equal(events.status, 200);
+  assert.equal(events.body.result.total, 0);
+  assert.equal(events.body.result.protocolVersion, 777);
+  const badEvents = await callRoute(handler, { url: `/api/mc-replay/events?path=${q}&limit=abc` });
+  assert.equal(badEvents.status, 400);
 
   const badFrom = await callRoute(handler, { url: `/api/mc-replay/trim-plan?path=${q}&from=abc` });
   assert.equal(badFrom.status, 400);
@@ -449,6 +492,52 @@ test('ReplayMod packet scan defaults to a full scan (past the old 200k cap)', (t
   const capped = analyzeReplay(path, { maxPackets: 5 });
   assert.equal(capped.packets.packetCount, 5);
   assert.equal(capped.packets.truncated, true);
+});
+
+test('mc_replay_events decodes 26.3 system_chat NBT, filters action bars, and pages results', (t) => {
+  const dir = tempDir(t);
+  const systemChat = (text, actionBar = false) => Buffer.concat([
+    Buffer.from([0x7c]), nbtTextComponent(text), Buffer.from([actionBar ? 1 : 0]),
+  ]);
+  const packets = {
+    0: [systemChat('first message')],
+    1: [systemChat('hidden action bar', true)],
+    3: [systemChat('second message')],
+    6: [systemChat('third message')],
+  };
+  const metadata = {
+    protocol_version: 777,
+    total_ticks: 8,
+    chunks: { 'c0.flashback': { duration: 8, forcePlaySnapshot: false } },
+  };
+  const path = join(dir, 'chat.zip');
+  writeFileSync(path, storedZip([
+    { name: 'metadata.json', data: JSON.stringify(metadata) },
+    { name: 'c0.flashback', data: flashbackChunkWithPackets(8, (i) => packets[i]) },
+  ]));
+
+  const all = extractChatEvents(path);
+  assert.equal(all.total, 3);
+  assert.deepEqual(all.events.map((event) => event.tick), [1, 4, 7]);
+  assert.deepEqual(all.events.map((event) => event.text), ['first message', 'second message', 'third message']);
+  assert.equal(all.events[0].chunk, 'c0.flashback');
+  assert.equal(all.skippedActionBars, 1);
+  assert.equal(all.malformedChatPackets, 0);
+  assert.equal(all.unsupportedPlayerChatPackets, 0);
+  assert.equal(all.totalTicks, 8);
+
+  const filtered = extractChatEvents(path, { fromTick: 4, toTick: 4 });
+  assert.equal(filtered.total, 1);
+  assert.equal(filtered.events[0].text, 'second message');
+  const paged = extractChatEvents(path, { offset: 1, limit: 1 });
+  assert.equal(paged.events[0].text, 'second message');
+  assert.equal(paged.truncated, true);
+  assert.equal(extractChatEvents(path, { offset: 1, limit: 2 }).truncated, false);
+
+  assert.equal(
+    chatComponentText({ translate: 'chat.type.text', with: [{ text: 'Nero223333' }, { '': '有木头吗' }] }),
+    '<Nero223333> 有木头吗',
+  );
 });
 
 test('trim writes a new archive, remaps markers, and leaves the source untouched', (t) => {

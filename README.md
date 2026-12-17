@@ -72,6 +72,7 @@ Agent 会依次调用 `mc_replay_find` → `mc_replay_inspect` → `mc_replay_tr
 | `mc_replay_splice` | 多段拼接：删中间段/多区间重排，marker 自动重映射 |
 | `mc_replay_camera` | 摄像头关键帧读写（编辑器 editor_states JSON）：camera 定点/ camera_orbit 环绕/ track_entity 跟拍/ freeze 定格。游戏 30 秒自动保存该文件——写入前有 35 秒静默锁检，需先关闭游戏内编辑器 |
 | `mc_replay_blocks` | 从 `level_chunk_cache` / `level_chunk_caches/`（全部 shard）解码区块包，输出逐区块方块直方图；按回放协议选择 MC 26.1 / 26.2 / 26.3 映射表，表外 state id 显示为 `unknown_state_N` |
+| `mc_replay_events` | 从 Flashback（MC 26.1–26.3）的 `system_chat` 解码聊天 / 系统消息（玩家聊天、进退服与死亡提示、命令反馈），带 tick 与秒数；支持 `fromTick` / `toTick` 与 `limit` / `offset`。暂不解码签名 `player_chat` 与玩家列表事件 |
 
 **自带 skill**：插件内置一个 `mc-replay` skill（操作手册），Agent 加载后即掌握
 标准工作流（找→析→钻→剪，先预演再执行）、"从动作数据可以诚实地推断什么 /
@@ -86,6 +87,7 @@ skill 随插件自动注册，无需单独安装。
 - **可拖选的时间轴**：按住拖动框选要保留的区间，选中 chunk 高亮
 - 实时预演：保留几个 chunk / 裁掉多少分钟 / 约多大体积
 - 动作分布条形图 + 逐 chunk 明细 + 压缩率
+- 聊天 / 系统消息面板：按需解码 `system_chat`、分页加载更多（MC 26.1–26.3）
 
 ## 验证数据（真实录像，非合成样本）
 
@@ -147,7 +149,7 @@ Flashback chunk 开头带完整世界快照 → chunk 对齐切割天然无损�
 ## 架构
 
 ```
-index.js        Host 侧：8 个 agent 工具 + REST API（/api/mc-replay/*）
+index.js        Host 侧：9 个 agent 工具 + REST API（/api/mc-replay/*）
 client.js       Web 面板：时间轴拖选 / 预演 / 导出（React, 零构建）
 lib/zip.js      自研 ZIP 读写器：按需读取条目字节（不整包读入内存）+ 原样搬运压缩字节 + CRC32 读写校验
 lib/flashback.js chunk 二进制解析：magic / 动作表 / 快照 / 动作流游标
@@ -157,6 +159,8 @@ lib/markers.js  marker 增删改：schema 校验 + 备份 + 重解析验证
 lib/splice.js   多段拼接：chunk 对齐 + marker 重映射 + 缓存保留
 lib/editor-state.js 摄像头关键帧读写（35 秒静默锁检 + 备份）
 lib/blocks.js   方块构成：解码区块缓存为逐区块直方图
+lib/nbt.js      网络 NBT 读取器（命名省略的根 + 全部标签类型，带边界检查）
+lib/events.js   system_chat 包 → 聊天/系统事件（tick、文本、翻译参数）
 lib/output.js   输出路径：`.zip` / `.flashback` 默认命名 + 防覆盖源文件
 scripts/acceptance.mjs  真实回放验收：临时输出 + tick 和 / 源文件哈希等不变量断言
 test/           node --test 合成回放回归测试（无外部依赖）
@@ -193,6 +197,7 @@ node scripts/acceptance.mjs <replay> [<replay> ...] --report acceptance.json
 - [x] 多段拼接：删中间段/多区间重排（chunk verbatim 搬运 + 缓存池保留 + marker 重映射；跨录像合并需协议栈，暂不支持）
 - [x] 摄像头关键帧（camera 定点 / camera_orbit 环绕 / track_entity 跟拍 / freeze 定格；fov/tickrate/time 等其余类型待源码确认）
 - [x] 方块构成解析（`mc_replay_blocks`：解码 level_chunk_caches 区块包 → 逐区块方块直方图；按协议选择 MC 26.1 / 26.2 / 26.3 映射表，表外 state id 显示为 unknown_state_N）
+- [x] 聊天/系统消息事件（`mc_replay_events`：MC 26.1–26.3 `system_chat` NBT 解码，带 tick 过滤与分页；签名 `player_chat`、玩家列表事件待做）
 - [ ] 摄像头实时预览（需游戏侧 bridge，计划评估 FlashbackMCP）
 - [ ] MP4 导出（计划走"插件编排 + 游戏内 Flashback 渲染"路线，需要游戏侧配合）
 - [ ] ReplayMod (.mcpr) 裁剪（需逐包重写时间轴，工程量大）

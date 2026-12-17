@@ -4,7 +4,7 @@
 
 | DSH version | Status | Evidence |
 |---|---|---|
-| `0.3.0-rc.3` | ✅ installed and live-verified in the `desktop` profile | `plugin_manager install_bundle` applied; all 8 `mc_replay_*` tools registered; `settings.section` occupant `mc-replay-tools` active; skill `mc-replay` loaded; live find/inspect/chunk/trim/marker/splice/blocks calls succeeded on synthetic + real recordings |
+| `0.3.0-rc.3` | ✅ installed and live-verified in the `desktop` profile | `plugin_manager install_bundle` applied; all 9 `mc_replay_*` tools registered; `settings.section` occupant `mc-replay-tools` active; skill `mc-replay` loaded; live find/inspect/chunk/trim/marker/splice/blocks calls succeeded on synthetic + real recordings |
 
 `package.json` declares `engines.dsh: "^0.3.0-rc.3"` so older DSH releases are
 refused by the loader instead of failing at runtime. CI runs the dependency-free
@@ -23,6 +23,16 @@ test suite on Node 20/22/24 (Linux + Windows); DSH itself is not started in CI.
 "✅" for trim/marker/splice/blocks means the acceptance run re-parsed the output
 and verified tick sums / marker round-trip; the trimmed files were **not** opened
 in the Minecraft client during this run.
+
+`mc_replay_events` chat decoding was additionally checked on real recordings:
+
+| Recording | Result |
+|---|---|
+| MC 26.3, 187 MB / 37 chunks | 163 system_chat events over 202,161 ticks; 0 malformed; 14 action-bar messages skipped; first lines `<Nero223333> 有木头吗`, `<EnderTraveler> 没木` |
+| MC 26.2, 108 MB / 10 chunks | 152 system_chat events over 57,295 ticks; 0 malformed; 1,428 action-bar messages skipped |
+
+Scope: `system_chat` only; signed `player_chat` and player-list packets are counted
+but not decoded yet. Unknown translation keys fall back to `key[args]` text.
 
 Run the same checks on any recording:
 
