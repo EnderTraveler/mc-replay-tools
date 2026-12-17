@@ -164,8 +164,10 @@ lib/blocks.js   方块构成：解码区块缓存为逐区块直方图
 lib/nbt.js      网络 NBT 读取器（命名省略的根 + 全部标签类型，带边界检查）
 lib/events.js   事件提取：system_chat / player_chat / player_info / player_remove
 lib/export.js   视频导出计划：Flashback 配置 + editor state 导出范围 + 帧数/输出建议
+lib/flashback-bridge.js  FlashbackMCP bridge 本机 HTTP 客户端（status / open_replay / export_video）
 lib/output.js   输出路径：`.zip` / `.flashback` 默认命名 + 防覆盖源文件
 scripts/acceptance.mjs  真实回放验收：临时输出 + tick 和 / 源文件哈希等不变量断言
+scripts/export-mp4.mjs  常驻渲染守护导出 CLI：游戏开一次，之后多次导出 MP4
 test/           node --test 合成回放回归测试（无外部依赖）
 docs/COMPATIBILITY.md  已验证的 DSH / MC 版本兼容矩阵
 ```
@@ -189,6 +191,31 @@ node scripts/acceptance.mjs <replay> [<replay> ...] --report acceptance.json
 
 兼容矩阵与实测结果见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
 
+## MP4 导出（FlashbackMCP bridge）
+
+实际视频编码由游戏内 Flashback 渲染器完成；插件通过 [FlashbackMCP](https://github.com/Jepez00/FlashbackMCP)
+的本地认证 bridge（`~/.flashback-mcp/bridge.json`）编排导出。前置：
+
+- Minecraft 26.2 Fabric + Flashback `>=0.43.3`（本机 `0.43.4`）+ Fabric API
+- [FlashbackMCP](https://github.com/Jepez00/FlashbackMCP) `1.0.0+mc26.2` 模组；游戏启动后在 MCP 菜单启用一次（选择会保存）
+- Minecraft 保持**窗口模式**（Flashback 不支持全屏导出）
+
+游戏启动一次后保持运行，之后每次导出只运行 CLI，不需要重启游戏：
+
+```powershell
+node scripts/export-mp4.mjs --replay acceptance-trim-26.2-0-6000.zip `
+  --output exports/out.mp4 --width 1920 --height 1080 --fps 60 --audio --no-gui --overwrite
+node scripts/export-mp4.mjs --help
+```
+
+不带 `--from-tick` / `--to-tick` 时使用 editor state 里场景的 `exportStartTicks..exportEndTicks`；
+`--no-wait` 只启动渲染立即返回；默认轮询 `status` 直到完成并确认输出文件存在。
+实测 77.85 秒、1920×1080@60fps、H.264 + MP3 导出约 196.9 MB。
+
+> 环境提醒：本机 Minecraft 26.2 默认 Vulkan 后端时，Sodium 的 Vulkan 渲染路径会让 Flashback 导出崩溃
+> （`Cannot wait on a fence for the current submit`）；在 `options.txt` 把
+> `preferredGraphicsBackend` 改为 `"opengl"` 后导出正常（旧配置已备份为 `options.txt.backup-20261217-vulkan`）。
+
 ## Roadmap
 
 - [x] Flashback 动作级解析 + 完整性校验
@@ -201,9 +228,9 @@ node scripts/acceptance.mjs <replay> [<replay> ...] --report acceptance.json
 - [x] 摄像头关键帧（camera 定点 / camera_orbit 环绕 / track_entity 跟拍 / freeze 定格；fov/tickrate/time 等其余类型待源码确认）
 - [x] 方块构成解析（`mc_replay_blocks`：解码 level_chunk_caches 区块包 → 逐区块方块直方图；按协议选择 MC 26.1 / 26.2 / 26.3 映射表，表外 state id 显示为 unknown_state_N）
 - [x] 聊天与玩家列表事件（`mc_replay_events`：MC 26.1–26.3 的 `system_chat` NBT、签名 `player_chat`、`player_info` ADD_PLAYER 与 `player_remove`，带 tick 过滤与分页）
-- [ ] 摄像头实时预览（需游戏侧 bridge，计划评估 FlashbackMCP）
+- [ ] 摄像头实时预览（FlashbackMCP bridge 已安装可用，插件侧截图接入待做）
 - [x] MP4 导出编排（`mc_replay_export`：导出计划、读取 Flashback 配置、安全写入 scene 导出范围）
-- [ ] MP4 实际编码自动化（当前需在游戏内 Flashback Export 对话框手动开始渲染；自动触发需要游戏侧 bridge/UI 自动化）
+- [x] MP4 实际编码自动化（`scripts/export-mp4.mjs` + FlashbackMCP bridge：游戏开一次常驻，CLI 一键渲染并等待完成）
 - [ ] ReplayMod (.mcpr) 裁剪（需逐包重写时间轴，工程量大）
 - [ ] 更多协议级解析（聊天文本、实体列表等字段级内容）
 

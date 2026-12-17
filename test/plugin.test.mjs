@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import http from 'node:http';
 
 import { crc32, buildZip, readZipEntries, openArchive } from '../lib/zip.js';
 import { analyzeReplay, inspectChunk } from '../lib/replay.js';
@@ -25,6 +26,7 @@ import { writeKeyframes, writeExportRange } from '../lib/editor-state.js';
 import { outputPathFor } from '../lib/output.js';
 import { extractEvents, extractChatEvents, chatComponentText } from '../lib/events.js';
 import { planVideoExport } from '../lib/export.js';
+import { callFlashback } from '../lib/flashback-bridge.js';
 
 // ── synthetic Flashback fixture ────────────────────────────────────────────
 
@@ -967,4 +969,34 @@ test('video export planner reads Flashback config and writes the export range sa
   assert.equal(persisted.fromTick, 100);
   assert.equal(persisted.toTick, 500);
   assert.throws(() => writeExportRange(file, { fromTick: 500, toTick: 100, force: true }), /empty export range/);
+});
+
+test('FlashbackMCP bridge client authenticates and surfaces bridge errors', async (t) => {
+  const dir = tempDir(t);
+  const token = 'a'.repeat(64);
+  let seenAuth = null;
+  let seenBody = null;
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      seenAuth = req.headers.authorization;
+      seenBody = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (seenBody.tool === 'fail') res.end(JSON.stringify({ ok: false, error: 'boom' }));
+      else res.end(JSON.stringify({ ok: true, result: { state: 'menu', echo: seenBody.args } }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const port = server.address().port;
+  const bridgeFile = join(dir, 'bridge.json');
+  writeFileSync(bridgeFile, JSON.stringify({ port, token }));
+
+  const result = await callFlashback('status', { x: 1 }, { bridgeFile });
+  assert.equal(seenAuth, `Bearer ${token}`);
+  assert.deepEqual(seenBody, { tool: 'status', args: { x: 1 } });
+  assert.deepEqual(result, { state: 'menu', echo: { x: 1 } });
+  await assert.rejects(() => callFlashback('fail', {}, { bridgeFile }), /boom/);
+  await assert.rejects(() => callFlashback('status', {}, { bridgeFile: join(dir, 'missing.json') }), /not available/i);
 });

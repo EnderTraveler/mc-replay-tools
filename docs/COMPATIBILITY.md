@@ -45,13 +45,47 @@ recordings contained none), `player_info` ADD_PLAYER and `player_remove`. A
 player-list event is the client's tab-list view, not proof of real connection
 state. Unknown translation keys fall back to `key[args]` text.
 
-**Export planning (MC 26.2 / Flashback 0.43.1):** run on the user's real editor
+**Export planning (MC 26.2 / Flashback 0.43.4):** run on the user's real editor
 state (`0c9a…json`, 2 CAMERA keyframes at ticks 1211 and 2768, export range
 unset). Preview with `fromTick=1211,toTick=2768` reported 1557 ticks = 77.85 s,
 ~4,671 frames at 60 fps, 1920x1080 MP4/H264 (MP3 audio), config found, output
 suggestion under the configured export directory. Preview left the editor-state
-hash/mtime and the `-1..-1` export range unchanged. Actual MP4 rendering has not
-been run/validated yet; it is done by Flashback's in-game Export dialog.
+hash/mtime and the `-1..-1` export range unchanged. Actual MP4 rendering through
+the FlashbackMCP bridge was subsequently validated (below).
+
+## MP4 export via FlashbackMCP bridge (validated)
+
+On 2026-12-17 the 26.2 instance was prepared for CLI-driven MP4 export:
+
+- Flashback upgraded `0.43.1 → 0.43.4` (0.43.4 requires voicechat >=2.6.23;
+  voicechat upgraded `2.6.22 → 2.6.23`). Old jars are in
+  `versions/26.2-Fabric_0.19.3/mods-backup-20261217/`.
+- FlashbackMCP `1.0.0+mc26.2` installed (SHA-256
+  `258a6e43cd5275564ec8635c0c3fbd5b34e639afe44304c11339f503f8be4f87`); its
+  server script is at `~/.flashback-mcp/server/flashback-mcp-server.mjs`.
+  MCP was enabled in `config/flashback-mcp.json`; the mod writes the local
+  authenticated discovery file `~/.flashback-mcp/bridge.json` when the game loads.
+- **Vulkan workaround:** with Minecraft's default Vulkan backend, Sodium's
+  renderer crashed the first export (`IllegalStateException: Cannot wait on a
+  fence for the current submit` at `VKIndirectContext.rotate`). Setting
+  `preferredGraphicsBackend:"opengl"` in `options.txt` (backup:
+  `options.txt.backup-20261217-vulkan`) fixed export; the game now logs
+  `Using graphics backend OpenGL`.
+- **Short test:** FlashbackMCP `export_video` ticks 1211..1241, 640x360@30,
+  H.264 (`h264_amf`) → `export-short-test.mp4`, 812,620 bytes; Windows shell
+  reports 640x360, 30.00 fps.
+- **Full export (CLI):** `node scripts/export-mp4.mjs --replay
+  acceptance-trim-26.2-0-6000.zip --output exports/acceptance-trim-26.2-camera-1211-2768-1080p60.mp4
+  --width 1920 --height 1080 --fps 60 --audio --no-gui` → 4,671 frames,
+  duration 77.85 s, 196,910,606 bytes; MP4 atoms contain `vide`/`soun`, `avc1`
+  and `mp4a`; Windows reports 1920x1080, 60.00 fps. The script took over the
+  previously open replay, started the export, polled `status` to completion and
+  verified the output file.
+
+The CLI/client lives in `lib/flashback-bridge.js` and `scripts/export-mp4.mjs`.
+It requires the game to be running (started once, kept open); it does not launch
+Minecraft. FlashbackMCP is an external third-party mod/server, not bundled in
+this repository.
 
 Run the same checks on any recording:
 

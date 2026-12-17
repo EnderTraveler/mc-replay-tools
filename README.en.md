@@ -172,8 +172,10 @@ lib/blocks.js   Block composition: decode chunk caches into per-chunk histograms
 lib/nbt.js      Network NBT reader (unnamed root + all tag types, bounds-checked)
 lib/events.js   Event extraction: system_chat / player_chat / player_info / player_remove
 lib/export.js   Video export planning: Flashback config + editor-state export range + frame/output suggestion
+lib/flashback-bridge.js  Local authenticated FlashbackMCP bridge client (status / open_replay / export_video)
 lib/output.js   Output paths: `.zip` / `.flashback` default naming + source-overwrite guard
 scripts/acceptance.mjs  Real-replay acceptance: temp outputs + tick-sum / source-hash invariants
+scripts/export-mp4.mjs  Resident-render-daemon export CLI: start the game once, export MP4 repeatedly
 test/           `node --test` regression tests on synthetic replays (no external deps)
 docs/COMPATIBILITY.md  Verified DSH / MC version compatibility matrix
 ```
@@ -198,6 +200,30 @@ node scripts/acceptance.mjs <replay> [<replay> ...] --report acceptance.json
 
 See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for the matrix and measured results.
 
+## MP4 export (FlashbackMCP bridge)
+
+Encoding is performed by Flashback's in-game renderer. The plugin orchestrates it through the
+authenticated local bridge of [FlashbackMCP](https://github.com/Jepez00/FlashbackMCP)
+(`~/.flashback-mcp/bridge.json`). Prerequisites: Minecraft 26.2 Fabric + Flashback `>=0.43.3`
+(`0.43.4` locally) + Fabric API + FlashbackMCP `1.0.0+mc26.2`; enable the MCP server once in-game
+(the choice is remembered), and keep Minecraft in **windowed mode** (export does not work in fullscreen).
+
+Start the game once and keep it running; every later export is just the CLI:
+
+```powershell
+node scripts/export-mp4.mjs --replay acceptance-trim-26.2-0-6000.zip `
+  --output exports/out.mp4 --width 1920 --height 1080 --fps 60 --audio --no-gui --overwrite
+node scripts/export-mp4.mjs --help
+```
+
+Without `--from-tick` / `--to-tick` the scene's `exportStartTicks..exportEndTicks` from the editor state is used.
+`--no-wait` starts rendering and returns; by default the CLI polls `status` until completion and verifies the output file.
+Measured: a 77.85 s 1920×1080@60fps H.264 + MP3 MP4 is ~196.9 MB.
+
+> Environment note: on this machine Minecraft 26.2's default Vulkan backend + Sodium crashed inside Flashback export
+> (`Cannot wait on a fence for the current submit`). Setting `preferredGraphicsBackend:"opengl"` in `options.txt`
+> fixed it (old config backed up as `options.txt.backup-20261217-vulkan`).
+
 ## Roadmap
 
 - [x] Flashback action-level parsing + integrity check
@@ -209,9 +235,9 @@ See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for the matrix and measured r
 - [x] Multi-segment splicing: cut out the middle / reorder ranges (chunks copied verbatim, global block-cache pool preserved, markers rebased; cross-replay merging needs the game stack and is not supported)
 - [x] Camera keyframes (camera / camera_orbit / track_entity / freeze; other types pending source confirmation)
 - [x] Chat and player-list events (`mc_replay_events`: MC 26.1–26.3 `system_chat` NBT, signed `player_chat`, `player_info` ADD_PLAYER and `player_remove`, with tick filter and paging)
-- [ ] Live camera preview (needs a game-side bridge; FlashbackMCP evaluation planned)
+- [ ] Live camera preview (FlashbackMCP bridge is installed and working; plugin-side screenshot integration pending)
 - [x] MP4 export planning (`mc_replay_export`: export plan, reads Flashback config, safely writes scene export range)
-- [ ] Automatic MP4 encoding (for now start rendering manually in the in-game Flashback Export dialog; auto-trigger needs a game-side bridge/UI automation)
+- [x] Automatic MP4 encoding (`scripts/export-mp4.mjs` + FlashbackMCP bridge: keep the game open once, CLI renders and waits)
 - [ ] ReplayMod (.mcpr) trimming (requires per-packet retiming; large effort)
 - [ ] Protocol-level parsing (chat, entity positions, etc.; needs per-version protocol tables)
 
