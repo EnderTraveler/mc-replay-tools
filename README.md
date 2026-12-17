@@ -72,7 +72,7 @@ Agent 会依次调用 `mc_replay_find` → `mc_replay_inspect` → `mc_replay_tr
 | `mc_replay_splice` | 多段拼接：删中间段/多区间重排，marker 自动重映射 |
 | `mc_replay_camera` | 摄像头关键帧读写（编辑器 editor_states JSON）：camera 定点/ camera_orbit 环绕/ track_entity 跟拍/ freeze 定格。游戏 30 秒自动保存该文件——写入前有 35 秒静默锁检，需先关闭游戏内编辑器 |
 | `mc_replay_blocks` | 从 `level_chunk_cache` / `level_chunk_caches/`（全部 shard）解码区块包，输出逐区块方块直方图；按回放协议选择 MC 26.1 / 26.2 / 26.3 映射表，表外 state id 显示为 `unknown_state_N` |
-| `mc_replay_events` | 从 Flashback（MC 26.1–26.3）的 `system_chat` 解码聊天 / 系统消息（玩家聊天、进退服与死亡提示、命令反馈），带 tick 与秒数；支持 `fromTick` / `toTick` 与 `limit` / `offset`。暂不解码签名 `player_chat` 与玩家列表事件 |
+| `mc_replay_events` | 从 Flashback（MC 26.1–26.3）解码事件，带 tick 与秒数：`system_chat`（玩家聊天、进退服与死亡提示、命令反馈）、签名 `player_chat`（发送者 + 明文）、`player_info` ADD_PLAYER（`player_list_add`）与 `player_remove`（`player_list_remove`）；支持 `fromTick` / `toTick` 与 `limit` / `offset`。玩家列表代表客户端 tab 列表变化，不等同于确定的连接状态 |
 
 **自带 skill**：插件内置一个 `mc-replay` skill（操作手册），Agent 加载后即掌握
 标准工作流（找→析→钻→剪，先预演再执行）、"从动作数据可以诚实地推断什么 /
@@ -160,7 +160,7 @@ lib/splice.js   多段拼接：chunk 对齐 + marker 重映射 + 缓存保留
 lib/editor-state.js 摄像头关键帧读写（35 秒静默锁检 + 备份）
 lib/blocks.js   方块构成：解码区块缓存为逐区块直方图
 lib/nbt.js      网络 NBT 读取器（命名省略的根 + 全部标签类型，带边界检查）
-lib/events.js   system_chat 包 → 聊天/系统事件（tick、文本、翻译参数）
+lib/events.js   事件提取：system_chat / player_chat / player_info / player_remove
 lib/output.js   输出路径：`.zip` / `.flashback` 默认命名 + 防覆盖源文件
 scripts/acceptance.mjs  真实回放验收：临时输出 + tick 和 / 源文件哈希等不变量断言
 test/           node --test 合成回放回归测试（无外部依赖）
@@ -197,7 +197,7 @@ node scripts/acceptance.mjs <replay> [<replay> ...] --report acceptance.json
 - [x] 多段拼接：删中间段/多区间重排（chunk verbatim 搬运 + 缓存池保留 + marker 重映射；跨录像合并需协议栈，暂不支持）
 - [x] 摄像头关键帧（camera 定点 / camera_orbit 环绕 / track_entity 跟拍 / freeze 定格；fov/tickrate/time 等其余类型待源码确认）
 - [x] 方块构成解析（`mc_replay_blocks`：解码 level_chunk_caches 区块包 → 逐区块方块直方图；按协议选择 MC 26.1 / 26.2 / 26.3 映射表，表外 state id 显示为 unknown_state_N）
-- [x] 聊天/系统消息事件（`mc_replay_events`：MC 26.1–26.3 `system_chat` NBT 解码，带 tick 过滤与分页；签名 `player_chat`、玩家列表事件待做）
+- [x] 聊天与玩家列表事件（`mc_replay_events`：MC 26.1–26.3 的 `system_chat` NBT、签名 `player_chat`、`player_info` ADD_PLAYER 与 `player_remove`，带 tick 过滤与分页）
 - [ ] 摄像头实时预览（需游戏侧 bridge，计划评估 FlashbackMCP）
 - [ ] MP4 导出（计划走"插件编排 + 游戏内 Flashback 渲染"路线，需要游戏侧配合）
 - [ ] ReplayMod (.mcpr) 裁剪（需逐包重写时间轴，工程量大）

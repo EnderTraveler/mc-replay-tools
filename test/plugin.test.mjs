@@ -23,7 +23,7 @@ import { spliceFlashback } from '../lib/splice.js';
 import { scanBlocks, decodeChunkPacket, loadBlockTable, stateToName } from '../lib/blocks.js';
 import { writeKeyframes } from '../lib/editor-state.js';
 import { outputPathFor } from '../lib/output.js';
-import { extractChatEvents, chatComponentText } from '../lib/events.js';
+import { extractEvents, extractChatEvents, chatComponentText } from '../lib/events.js';
 
 // ── synthetic Flashback fixture ────────────────────────────────────────────
 
@@ -523,7 +523,7 @@ test('mc_replay_events decodes 26.3 system_chat NBT, filters action bars, and pa
   assert.equal(all.events[0].chunk, 'c0.flashback');
   assert.equal(all.skippedActionBars, 1);
   assert.equal(all.malformedChatPackets, 0);
-  assert.equal(all.unsupportedPlayerChatPackets, 0);
+  assert.deepEqual(all.counts, { chat: 3, player_list_add: 0, player_list_remove: 0 });
   assert.equal(all.totalTicks, 8);
 
   const filtered = extractChatEvents(path, { fromTick: 4, toTick: 4 });
@@ -538,6 +538,61 @@ test('mc_replay_events decodes 26.3 system_chat NBT, filters action bars, and pa
     chatComponentText({ translate: 'chat.type.text', with: [{ text: 'Nero223333' }, { '': '有木头吗' }] }),
     '<Nero223333> 有木头吗',
   );
+});
+
+test('mc_replay_events decodes signed player_chat and player list add/remove', (t) => {
+  const dir = tempDir(t);
+  const uuid = '00112233-4455-6677-8899-aabbccddeeff';
+  const uuidBytes = Buffer.from(uuid.replaceAll('-', ''), 'hex');
+  const string = (value) => {
+    const bytes = Buffer.from(value, 'utf8');
+    return Buffer.concat([varint(bytes.length), bytes]);
+  };
+  const timestamp = Buffer.alloc(8);
+  timestamp.writeBigInt64BE(1700000000000n, 0);
+  const playerInfo = Buffer.concat([
+    varint(0x47), Buffer.from([1]), varint(1), uuidBytes, string('Alice'), varint(0),
+  ]);
+  const playerChat = Buffer.concat([
+    varint(0x42), varint(1), uuidBytes, varint(1), Buffer.from([0]), string('hello world'), timestamp,
+  ]);
+  const playerRemove = Buffer.concat([varint(0x46), varint(1), uuidBytes]);
+  const packets = { 0: [playerInfo], 1: [playerChat], 2: [playerRemove] };
+  const metadata = {
+    protocol_version: 777,
+    total_ticks: 6,
+    chunks: { 'c0.flashback': { duration: 6, forcePlaySnapshot: false } },
+  };
+  const path = join(dir, 'players.zip');
+  writeFileSync(path, storedZip([
+    { name: 'metadata.json', data: JSON.stringify(metadata) },
+    { name: 'c0.flashback', data: flashbackChunkWithPackets(6, (i) => packets[i]) },
+  ]));
+
+  const result = extractEvents(path);
+  assert.equal(result.total, 3);
+  assert.deepEqual(result.events.map((event) => event.tick), [1, 2, 3]);
+  assert.deepEqual(result.counts, { chat: 1, player_list_add: 1, player_list_remove: 1 });
+  const [add, message, remove] = result.events;
+  assert.equal(add.type, 'player_list_add');
+  assert.equal(add.name, 'Alice');
+  assert.equal(add.text, '+ Alice');
+  assert.equal(message.type, 'chat');
+  assert.equal(message.source, 'player_chat');
+  assert.equal(message.senderUuid, uuid);
+  assert.equal(message.senderName, 'Alice');
+  assert.equal(message.plainMessage, 'hello world');
+  assert.equal(message.text, '<Alice> hello world');
+  assert.equal(message.timestamp, 1700000000000);
+  assert.equal(remove.type, 'player_list_remove');
+  assert.equal(remove.name, 'Alice');
+  assert.equal(remove.text, '- Alice');
+  assert.equal(result.malformedChatPackets, 0);
+  assert.equal(result.malformedPlayerListPackets, 0);
+
+  const chatsOnly = extractChatEvents(path);
+  assert.equal(chatsOnly.total, 1);
+  assert.equal(chatsOnly.events[0].source, 'player_chat');
 });
 
 test('trim writes a new archive, remaps markers, and leaves the source untouched', (t) => {

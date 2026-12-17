@@ -73,7 +73,7 @@ The agent chains `mc_replay_find` → `mc_replay_inspect` → `mc_replay_trim`.
 | `mc_replay_splice` | Multi-segment splicing: cut out the middle / reorder ranges, markers remapped automatically |
 | `mc_replay_camera` | Camera keyframe read/write in the editor state JSON: camera (position), camera_orbit (orbit), track_entity (follow), freeze. The game autosaves that file every 30s — writes are locked while it was touched within 35s; close the in-game editor first |
 | `mc_replay_blocks` | Decode `level_chunk_cache` / `level_chunk_caches/` (all shards) chunk packets into per-chunk block histograms; picks the MC 26.1 / 26.2 / 26.3 state-id table from the replay protocol, unknown ids show as `unknown_state_N` |
-| `mc_replay_events` | Extract chat / system messages from Flashback replays (MC 26.1–26.3) by decoding `system_chat`: player chat lines, join/leave and death notices, command feedback, with tick and seconds; supports `fromTick` / `toTick` and `limit` / `offset`. Signed `player_chat` and player-list events are not decoded yet |
+| `mc_replay_events` | Extract events from Flashback replays (MC 26.1–26.3) with tick and seconds: `system_chat` (player chat lines, join/leave and death notices, command feedback), signed `player_chat` (sender + plain message), `player_info` ADD_PLAYER (`player_list_add`) and `player_remove` (`player_list_remove`); supports `fromTick` / `toTick` and `limit` / `offset`. Player-list events reflect the client's tab list, not a definite connection state |
 
 **Embedded skill**: the plugin registers a `mc-replay` skill (an operating
 manual) automatically. Once loaded, the agent follows the standard workflow
@@ -168,7 +168,7 @@ lib/splice.js   Multi-segment splicing: chunk alignment + marker rebase + cache 
 lib/editor-state.js  Camera keyframe read/write (35s quiescence lock + backups)
 lib/blocks.js   Block composition: decode chunk caches into per-chunk histograms
 lib/nbt.js      Network NBT reader (unnamed root + all tag types, bounds-checked)
-lib/events.js   system_chat packets → chat/system events (tick, text, translation args)
+lib/events.js   Event extraction: system_chat / player_chat / player_info / player_remove
 lib/output.js   Output paths: `.zip` / `.flashback` default naming + source-overwrite guard
 scripts/acceptance.mjs  Real-replay acceptance: temp outputs + tick-sum / source-hash invariants
 test/           `node --test` regression tests on synthetic replays (no external deps)
@@ -205,7 +205,7 @@ See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for the matrix and measured r
 - [x] Drag-and-drop import of .zip / .mcpr into the panel (uri-list parsing yields real disk paths — no file copies)
 - [x] Multi-segment splicing: cut out the middle / reorder ranges (chunks copied verbatim, global block-cache pool preserved, markers rebased; cross-replay merging needs the game stack and is not supported)
 - [x] Camera keyframes (camera / camera_orbit / track_entity / freeze; other types pending source confirmation)
-- [x] Chat/system events (`mc_replay_events`: MC 26.1–26.3 `system_chat` NBT decoding with tick filter and paging; signed `player_chat` and player-list events pending)
+- [x] Chat and player-list events (`mc_replay_events`: MC 26.1–26.3 `system_chat` NBT, signed `player_chat`, `player_info` ADD_PLAYER and `player_remove`, with tick filter and paging)
 - [ ] Live camera preview (needs a game-side bridge; FlashbackMCP evaluation planned)
 - [ ] MP4 export (planned route: plugin orchestrates, in-game Flashback renders — needs game-side cooperation)
 - [ ] ReplayMod (.mcpr) trimming (requires per-packet retiming; large effort)

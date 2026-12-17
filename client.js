@@ -691,21 +691,22 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Read-only chat/system message list. The Host decodes system_chat NBT for
-     * MC 26.1-26.3; other protocols/providers simply don't show this panel.
+     * Read-only chat / player-list event list. The Host decodes system_chat,
+     * player_chat, player_info and player_remove for MC 26.1-26.3; other
+     * protocols/providers simply don't show this panel.
      */
     function EventsPanel({ analysis, api }) {
       const supported = analysis.kind === 'flashback'
         && [775, 776, 777].includes(Number(analysis.metadata?.protocolVersion));
       const [state, setState] = React.useState({
         status: 'idle', events: [], total: 0, offset: 0, truncated: false,
-        skipped: 0, malformed: 0, unsupported: 0, error: '',
+        skipped: 0, malformed: 0, playerMalformed: 0, counts: null, error: '',
       });
 
       React.useEffect(() => {
         setState({
           status: 'idle', events: [], total: 0, offset: 0, truncated: false,
-          skipped: 0, malformed: 0, unsupported: 0, error: '',
+          skipped: 0, malformed: 0, playerMalformed: 0, counts: null, error: '',
         });
       }, [analysis.path]);
 
@@ -722,7 +723,8 @@ window.__ModuleLoader__.load({
             truncated: result.result.truncated,
             skipped: result.result.skippedActionBars,
             malformed: result.result.malformedChatPackets,
-            unsupported: result.result.unsupportedPlayerChatPackets,
+            playerMalformed: result.result.malformedPlayerListPackets,
+            counts: result.result.counts,
             error: '',
           });
         } catch (error) {
@@ -735,14 +737,14 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'mrt-card' },
         h('div', { className: 'mrt-head', style: { marginBottom: '8px' } },
           h('div', { className: 'mrt-note', style: { flex: 1 } },
-            state.status === 'ready' ? `聊天 / 系统消息（${state.total} 条）` : '聊天 / 系统消息'),
+            state.status === 'ready' ? `聊天 / 事件（${state.total} 条）` : '聊天 / 事件'),
           h('button', {
             type: 'button', className: 'mrt-btn', disabled: busy,
             onClick: () => load(state.status === 'ready' ? state.offset + state.events.length : 0),
           }, busy ? '读取中…' : (state.status === 'ready' && state.truncated ? '加载更多' : '读取消息'))),
         state.error ? h('div', { className: 'mrt-err' }, state.error) : null,
         state.status === 'idle'
-          ? h('div', { className: 'mrt-note' }, '按需解码聊天、进退服/死亡提示与命令反馈（MC 26.1–26.3）')
+          ? h('div', { className: 'mrt-note' }, '按需解码聊天、进退服/死亡提示、命令反馈与玩家列表变化（MC 26.1–26.3）')
           : null,
         state.status === 'ready' && state.events.length > 0
           ? h('div', { className: 'mrt-scroll' },
@@ -755,12 +757,12 @@ window.__ModuleLoader__.load({
               '  ', event.text)))
           : null,
         state.status === 'ready' && state.events.length === 0
-          ? h('div', { className: 'mrt-empty' }, '没有聊天 / 系统消息')
+          ? h('div', { className: 'mrt-empty' }, '没有聊天 / 玩家事件')
           : null,
-        state.status === 'ready' && (state.skipped || state.malformed || state.unsupported)
+        state.status === 'ready'
           ? h('div', { className: 'mrt-note', style: { marginTop: '6px' } },
-            `跳过 action-bar ${state.skipped} 条 · 解析失败 ${state.malformed} 条`
-            + (state.unsupported ? ` · 未解码签名 player_chat ${state.unsupported} 条` : ''))
+            `聊天 ${state.counts.chat} · 玩家列表 +${state.counts.player_list_add} / -${state.counts.player_list_remove}`
+            + ` · 跳过 action-bar ${state.skipped} 条 · 解析失败 ${state.malformed + state.playerMalformed} 条`)
           : null);
     }
 

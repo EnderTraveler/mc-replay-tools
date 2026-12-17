@@ -16,7 +16,7 @@ import { planFlashbackSplice, spliceFlashback } from './lib/splice.js';
 import { readEditorState, writeKeyframes } from './lib/editor-state.js';
 import { scanBlocks } from './lib/blocks.js';
 import { registerReplaySkill } from './lib/skill.js';
-import { extractChatEvents } from './lib/events.js';
+import { extractEvents } from './lib/events.js';
 
 export const name = 'mc-replay-tools';
 export const inject = ['tools', 'webServer', 'skills'];
@@ -355,10 +355,10 @@ export function apply(ctx) {
   ctx.effect(() => ctx.tools.register({
     name: 'mc_replay_events',
     description:
-      'Extract chat / system messages from a Flashback replay (MC 26.1-26.3) with tick and timestamp. '
-      + 'Decodes clientbound system_chat packets (player chat lines, join/leave notices, death messages, command feedback). '
-      + 'Action-bar messages are skipped; signed player_chat and player list packets are reported but not decoded yet. '
-      + 'Supports fromTick/toTick filtering and limit/offset paging.',
+      'Extract chat and player-list events from a Flashback replay (MC 26.1-26.3) with tick and timestamp. '
+      + 'Decodes system_chat (player chat lines, join/leave notices, death messages, command feedback), signed player_chat '
+      + '(sender uuid + plain message), player_info ADD_PLAYER (player_list_add) and player_remove (player_list_remove). '
+      + 'Action-bar messages are skipped. Supports fromTick/toTick filtering and limit/offset paging.',
     parameters: {
       path: { type: 'string', required: true, description: 'Absolute path to the Flashback replay archive.' },
       fromTick: { type: 'number', description: 'Only include events at or after this tick (default 0).' },
@@ -375,23 +375,24 @@ export function apply(ctx) {
       const fromTick = Number.isFinite(args.fromTick) ? Math.max(0, Math.floor(args.fromTick)) : undefined;
       const toTick = Number.isFinite(args.toTick) ? Math.max(0, Math.floor(args.toTick)) : undefined;
       try {
-        const result = extractChatEvents(path, { fromTick, toTick, limit, offset });
+        const result = extractEvents(path, { fromTick, toTick, limit, offset });
         const lines = [
-          `Chat events: ${path}`,
+          `Replay events: ${path}`,
           `  replay       Flashback protocol ${result.protocolVersion} · ${result.totalTicks} ticks · ${result.scannedChunks} chunks scanned`,
           `  events       ${result.total} total, showing ${result.events.length}`
             + (result.truncated ? ` (more available; offset ${offset + result.events.length})` : ''),
+          `  counts       chat ${result.counts.chat} · player_list_add ${result.counts.player_list_add} · player_list_remove ${result.counts.player_list_remove}`,
         ];
         if (result.skippedActionBars > 0) lines.push(`  skipped      ${result.skippedActionBars} action-bar message(s)`);
-        if (result.malformedChatPackets > 0) lines.push(`  malformed    ${result.malformedChatPackets} system_chat packet(s) could not be decoded`);
-        if (result.unsupportedPlayerChatPackets > 0) {
-          lines.push(`  note         ${result.unsupportedPlayerChatPackets} signed player_chat packet(s) are not decoded yet`);
+        if (result.malformedChatPackets > 0) lines.push(`  malformed    ${result.malformedChatPackets} chat packet(s) could not be decoded`);
+        if (result.malformedPlayerListPackets > 0) {
+          lines.push(`  malformed    ${result.malformedPlayerListPackets} player-list packet(s) could not be decoded`);
         }
         for (const event of result.events) {
           const seconds = (event.tick / 20).toFixed(2);
           lines.push(`  [tick ${event.tick} · ${seconds}s] ${event.text}`);
         }
-        if (result.events.length === 0 && result.total === 0) lines.push('  (no matching chat events)');
+        if (result.events.length === 0 && result.total === 0) lines.push('  (no matching events)');
         return { ok: true, result, message: lines.join('\n') };
       } catch (error) {
         return { ok: false, message: `Event extraction failed: ${error.message}` };
@@ -727,7 +728,7 @@ export function apply(ctx) {
           const toTick = finiteNumber(url.searchParams.get('to'), 'to', undefined);
           const limit = Math.max(1, Math.min(500, Math.floor(finiteNumber(url.searchParams.get('limit'), 'limit', 50))));
           const offset = Math.max(0, Math.floor(finiteNumber(url.searchParams.get('offset'), 'offset', 0)));
-          const result = userInput(() => extractChatEvents(path, { fromTick, toTick, limit, offset }));
+          const result = userInput(() => extractEvents(path, { fromTick, toTick, limit, offset }));
           return send(res, 200, { ok: true, result });
         }
 
