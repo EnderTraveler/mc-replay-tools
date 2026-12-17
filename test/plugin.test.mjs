@@ -13,13 +13,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 
 import { crc32, buildZip, readZipEntries, openArchive } from '../lib/zip.js';
 import { analyzeReplay, inspectChunk } from '../lib/replay.js';
 import { trimFlashback } from '../lib/trim.js';
 import { editMarkers } from '../lib/markers.js';
 import { spliceFlashback } from '../lib/splice.js';
-import { scanBlocks } from '../lib/blocks.js';
+import { scanBlocks, decodeChunkPacket, loadBlockTable, stateToName } from '../lib/blocks.js';
 import { writeKeyframes } from '../lib/editor-state.js';
 import { outputPathFor } from '../lib/output.js';
 
@@ -29,6 +30,56 @@ function u32be(value) {
   const buffer = Buffer.alloc(4);
   buffer.writeUInt32BE(value >>> 0, 0);
   return buffer;
+}
+
+function varint(value) {
+  let v = value >>> 0;
+  const bytes = [];
+  while (v > 0x7f) {
+    bytes.push((v & 0x7f) | 0x80);
+    v >>>= 7;
+  }
+  bytes.push(v);
+  return Buffer.from(bytes);
+}
+
+/** Encode one 26.x paletted container (see lib/blocks.js header). */
+function palettedContainer({ bits, entries, single, palette, values }) {
+  const parts = [Buffer.from([bits])];
+  if (bits === 0) {
+    parts.push(varint(single));
+    return Buffer.concat(parts);
+  }
+  if (palette) {
+    parts.push(varint(palette.length));
+    for (const id of palette) parts.push(varint(id));
+  }
+  const storageBits = bits <= 4 ? 4 : bits;
+  const perLong = Math.floor(64 / storageBits);
+  const longs = new Array(Math.ceil(entries / perLong)).fill(0n);
+  for (let i = 0; i < entries; i += 1) {
+    longs[Math.floor(i / perLong)] |= BigInt(values[i]) << BigInt((i % perLong) * storageBits);
+  }
+  const data = Buffer.alloc(longs.length * 8);
+  longs.forEach((long, i) => data.writeBigUInt64BE(long, i * 8));
+  parts.push(data);
+  return Buffer.concat(parts);
+}
+
+function chunkPacket({ x, z, sections }) {
+  const parts = [varint(46), u32be(x), u32be(z), varint(0)]; // id, x, z, 0 heightmaps
+  const data = Buffer.concat(sections.map((section) => {
+    const head = Buffer.alloc(4);
+    head.writeInt16BE(section.blockCount, 0);
+    head.writeInt16BE(section.fluidCount ?? 0, 2);
+    return Buffer.concat([
+      head,
+      palettedContainer({ bits: section.blockBits, entries: 4096, ...section.blocks }),
+      palettedContainer({ bits: 0, entries: 64, single: section.biome ?? 0 }),
+    ]);
+  }));
+  parts.push(varint(data.length), data);
+  return Buffer.concat(parts);
 }
 
 /** Minimal store-only ZIP writer, independent of lib/zip.js's buildZip. */
@@ -145,6 +196,32 @@ function writeFixture(t, name = 'sample.zip') {
   return { dir, path };
 }
 
+async function callRoute(handler, { method = 'GET', url, body, rawBody } = {}) {
+  const chunks = [];
+  if (rawBody !== undefined) chunks.push(Buffer.from(rawBody));
+  else if (body !== undefined) chunks.push(Buffer.from(JSON.stringify(body)));
+  let sent = false;
+  const req = new Readable({
+    read() {
+      if (sent) return;
+      sent = true;
+      for (const chunk of chunks) this.push(chunk);
+      this.push(null);
+    },
+  });
+  req.method = method;
+  req.url = url;
+  let status = 500;
+  const output = [];
+  const res = {
+    writeHead(code) { status = code; },
+    end(data) { if (data !== undefined) output.push(Buffer.isBuffer(data) ? data : Buffer.from(data)); },
+  };
+  await handler(req, res);
+  const text = Buffer.concat(output).toString('utf8');
+  return { status, body: text ? JSON.parse(text) : null };
+}
+
 // ── tests ──────────────────────────────────────────────────────────────────
 
 test('plugin entry imports cleanly (zip writer exports are present)', async () => {
@@ -214,6 +291,89 @@ test('apply registers all eight tools and the tool wrappers work end to end', as
   assert.match(marker.message, /Markers updated/);
 });
 
+test('REST routes validate input and return JSON errors instead of throwing', async (t) => {
+  const { dir, path } = writeFixture(t);
+  const mod = await import('../index.js');
+  const routes = [];
+  const ctx = {
+    tools: { register() { return () => {}; } },
+    webServer: { register(definition) { routes.push(definition); return () => {}; } },
+    skills: { register() { return () => {}; } },
+    effect(fn) { return fn(); },
+    get() { return undefined; },
+  };
+  mod.apply(ctx);
+  const handler = routes[0].handler;
+  const q = encodeURIComponent(path);
+
+  const noPath = await callRoute(handler, { url: '/api/mc-replay/analyze' });
+  assert.equal(noPath.status, 400);
+  const missing = await callRoute(handler, { url: '/api/mc-replay/analyze?path=' + encodeURIComponent(join(dir, 'nope.zip')) });
+  assert.equal(missing.status, 404);
+  const directory = await callRoute(handler, { url: '/api/mc-replay/analyze?path=' + encodeURIComponent(dir) });
+  assert.equal(directory.status, 400);
+
+  const okAnalyze = await callRoute(handler, { url: `/api/mc-replay/analyze?path=${q}&fast=1` });
+  assert.equal(okAnalyze.status, 200);
+  assert.equal(okAnalyze.body.analysis.kind, 'flashback');
+
+  const badFrom = await callRoute(handler, { url: `/api/mc-replay/trim-plan?path=${q}&from=abc` });
+  assert.equal(badFrom.status, 400);
+  const emptyRange = await callRoute(handler, { url: `/api/mc-replay/trim-plan?path=${q}&from=1000&to=100` });
+  assert.equal(emptyRange.status, 400);
+  const preview = await callRoute(handler, { url: `/api/mc-replay/trim-plan?path=${q}&from=0&to=6000` });
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.body.plan.keptChunks, ['c0.flashback']);
+
+  const badJson = await callRoute(handler, { method: 'POST', url: '/api/mc-replay/trim', rawBody: '{bad' });
+  assert.equal(badJson.status, 400);
+  const notObject = await callRoute(handler, { method: 'POST', url: '/api/mc-replay/trim', body: [1, 2] });
+  assert.equal(notObject.status, 400);
+  const sameOutput = await callRoute(handler, {
+    method: 'POST', url: '/api/mc-replay/trim', body: { path, fromTick: 0, toTick: 6000, output: path },
+  });
+  assert.equal(sameOutput.status, 400);
+  assert.match(sameOutput.body.error, /refusing to overwrite the source replay/);
+
+  const trimOut = join(dir, 'rest-trim.zip');
+  const trim = await callRoute(handler, {
+    method: 'POST', url: '/api/mc-replay/trim', body: { path, fromTick: 0, toTick: 6000, output: trimOut },
+  });
+  assert.equal(trim.status, 200);
+  assert.equal(trim.body.ok, true);
+  assert.ok(existsSync(trimOut));
+
+  const badMarkers = await callRoute(handler, {
+    method: 'POST', url: '/api/mc-replay/markers', body: { path, set: 'not-an-array' },
+  });
+  assert.equal(badMarkers.status, 400);
+  const markerOut = join(dir, 'rest-marker.zip');
+  const marker = await callRoute(handler, {
+    method: 'POST', url: '/api/mc-replay/markers',
+    body: { path, set: [{ tick: 5, description: 'rest' }], output: markerOut },
+  });
+  assert.equal(marker.status, 200);
+  assert.equal(analyzeReplay(markerOut).metadata.markers['5'].description, 'rest');
+
+  const badSegments = await callRoute(handler, { url: `/api/mc-replay/splice-plan?path=${q}&segments=not-json` });
+  assert.equal(badSegments.status, 400);
+  const overlap = await callRoute(handler, {
+    url: `/api/mc-replay/splice-plan?path=${q}&segments=${encodeURIComponent(JSON.stringify([
+      { fromTick: 0, toTick: 6000 }, { fromTick: 3000, toTick: 12000 },
+    ]))}`,
+  });
+  assert.equal(overlap.status, 400);
+  const splice = await callRoute(handler, {
+    method: 'POST', url: '/api/mc-replay/splice', body: { path, segments: [{ fromTick: 0, toTick: 6000 }] },
+  });
+  assert.equal(splice.status, 200);
+
+  const badRoot = await callRoute(handler, { url: '/api/mc-replay/find?root=' + encodeURIComponent(path) });
+  assert.equal(badRoot.status, 400);
+  const missingRoot = await callRoute(handler, { url: '/api/mc-replay/find?root=' + encodeURIComponent(join(dir, 'nope')) });
+  assert.equal(missingRoot.status, 404);
+});
+
 test('CRC32 known vector and ZIP write/read round-trip with verbatim raw entries', (t) => {
   assert.equal(crc32(Buffer.from('123456789')), 0xcbf43926);
 
@@ -264,6 +424,31 @@ test('reader parses the synthetic Flashback replay', (t) => {
   const detail = inspectChunk(path, 'c0.flashback', { maxActions: 20 });
   assert.equal(detail.ticks, 6000);
   assert.equal(detail.actionCount, 6060); // 6000 next_tick + 60 game_packet
+});
+
+test('ReplayMod packet scan defaults to a full scan (past the old 200k cap)', (t) => {
+  const dir = tempDir(t);
+  const count = 200001;
+  const frames = Buffer.alloc(count * 8);
+  for (let i = 0; i < count; i += 1) {
+    frames.writeInt32BE(i, i * 8);
+    frames.writeInt32BE(0, i * 8 + 4);
+  }
+  const path = join(dir, 'long.mcpr');
+  writeFileSync(path, storedZip([
+    { name: 'metaData.json', data: JSON.stringify({ duration: count - 1, mcversion: '1.21.1' }) },
+    { name: 'recording.tmcpr', data: frames },
+  ]));
+
+  const full = analyzeReplay(path);
+  assert.equal(full.kind, 'replaymod');
+  assert.equal(full.packets.packetCount, count);
+  assert.equal(full.packets.lastTimestamp, count - 1);
+  assert.equal(full.packets.truncated, false);
+
+  const capped = analyzeReplay(path, { maxPackets: 5 });
+  assert.equal(capped.packets.packetCount, 5);
+  assert.equal(capped.packets.truncated, true);
 });
 
 test('trim writes a new archive, remaps markers, and leaves the source untouched', (t) => {
@@ -446,6 +631,61 @@ test('blocks scan finds the legacy single cache and reads every shard', (t) => {
   const none = join(dir, 'none.zip');
   writeFileSync(none, storedZip([{ name: 'metadata.json', data: '{}' }]));
   assert.throws(() => scanBlocks(none), /no level_chunk_cache/);
+
+  const old = join(dir, 'old.zip');
+  writeFileSync(old, storedZip([
+    { name: 'metadata.json', data: JSON.stringify({ protocol_version: 774 }) },
+    { name: 'level_chunk_cache', data: invalidPacket },
+  ]));
+  assert.throws(() => scanBlocks(old), /supports MC 26\.1\+.*protocol 774/);
+});
+
+test('blocks decoder reads the 26.x chunkData section format (single, indirect, direct)', () => {
+  const table = loadBlockTable();
+  assert.match(table.source, /26\.3/);
+  assert.equal(table.packetId, 46);
+  assert.equal(loadBlockTable(undefined, 776).packetId, 45);
+  assert.equal(loadBlockTable(undefined, 775).packetId, 45);
+  assert.equal(stateToName(loadBlockTable(undefined, 777), 33774), 'deepslate');
+  assert.equal(stateToName(loadBlockTable(undefined, 776), 1), 'stone');
+  const stoneName = stateToName(table, 1);
+  const palette18 = Array.from({ length: 18 }, (_, i) => i);
+  const packet = chunkPacket({
+    x: 5,
+    z: -7,
+    sections: [
+      // bits=0: one state id fills the whole section; biomes use their own container
+      { blockCount: 4096, blockBits: 0, blocks: { single: 1 } },
+      // bits=5: 18-entry palette (storage bits 5, 12 entries per long, 342 longs)
+      {
+        blockCount: 4096,
+        blockBits: 5,
+        blocks: { palette: palette18, values: Array.from({ length: 4096 }, (_, i) => i % 18) },
+      },
+      // bits=15 > maxIndirect(8): direct global state ids, 4 entries per long
+      {
+        blockCount: 4096,
+        blockBits: 15,
+        blocks: { values: new Array(4096).fill(1) },
+      },
+    ],
+  });
+
+  const decoded = decodeChunkPacket(packet, table);
+  assert.equal(decoded.x, 5);
+  assert.equal(decoded.z, -7);
+  assert.equal(decoded.undecodable, 0);
+  assert.equal(decoded.sections.length, 3);
+
+  assert.equal(decoded.sections[0].bits, 0);
+  assert.equal(decoded.sections[0].histogram[stoneName], 4096);
+  assert.equal(decoded.sections[1].bits, 5);
+  assert.equal(decoded.sections[1].histogram.invalid_index, undefined);
+  assert.equal(Object.values(decoded.sections[1].histogram).reduce((a, b) => a + b, 0), 4096);
+  assert.equal(decoded.sections[2].bits, 15);
+  assert.equal(decoded.sections[2].histogram[stoneName], 4096);
+  // Only 3 sections here, so the unknown min_y must not be guessed.
+  assert.equal(decoded.sections[0].yBase, null);
 });
 
 test('editor-state honours per-item scene, verifies writes, and keeps numbered backups', (t) => {

@@ -72,7 +72,7 @@ The agent chains `mc_replay_find` → `mc_replay_inspect` → `mc_replay_trim`.
 | `mc_replay_marker` | Marker CRUD. In-place edits keep a backup; every write is re-parsed before it lands |
 | `mc_replay_splice` | Multi-segment splicing: cut out the middle / reorder ranges, markers remapped automatically |
 | `mc_replay_camera` | Camera keyframe read/write in the editor state JSON: camera (position), camera_orbit (orbit), track_entity (follow), freeze. The game autosaves that file every 30s — writes are locked while it was touched within 35s; close the in-game editor first |
-| `mc_replay_blocks` | Decode `level_chunk_cache` / `level_chunk_caches/` (all shards) chunk packets into per-chunk block histograms; mapping table is MC 26.1, newer blocks show as `unknown_state_N` |
+| `mc_replay_blocks` | Decode `level_chunk_cache` / `level_chunk_caches/` (all shards) chunk packets into per-chunk block histograms; picks the MC 26.1 / 26.2 / 26.3 state-id table from the replay protocol, unknown ids show as `unknown_state_N` |
 
 **Embedded skill**: the plugin registers a `mc-replay` skill (an operating
 manual) automatically. Once loaded, the agent follows the standard workflow
@@ -157,7 +157,7 @@ explicit error instead of producing a file the game cannot open.
 ```
 index.js        Host side: 8 agent tools + REST API (/api/mc-replay/*)
 client.js       Web panel: drag-select timeline / preview / export (React, no build step)
-lib/zip.js      Hand-rolled ZIP reader/writer: central directory, verbatim raw copies, CRC32
+lib/zip.js      Hand-rolled ZIP reader/writer: on-demand entry reads (no whole-archive buffering), verbatim raw copies, CRC32
 lib/flashback.js  chunk binary parser: magic / action table / snapshot / action cursor
 lib/replay.js   Unified facade: format detection, Flashback & ReplayMod analysis, caching
 lib/trim.js     Trim engine: chunk-aligned plan + marker remapping + metadata rewrite
@@ -166,7 +166,9 @@ lib/splice.js   Multi-segment splicing: chunk alignment + marker rebase + cache 
 lib/editor-state.js  Camera keyframe read/write (35s quiescence lock + backups)
 lib/blocks.js   Block composition: decode chunk caches into per-chunk histograms
 lib/output.js   Output paths: `.zip` / `.flashback` default naming + source-overwrite guard
+scripts/acceptance.mjs  Real-replay acceptance: temp outputs + tick-sum / source-hash invariants
 test/           `node --test` regression tests on synthetic replays (no external deps)
+docs/COMPATIBILITY.md  Verified DSH / MC version compatibility matrix
 ```
 
 Zero npm dependencies — only `node:fs` / `node:zlib` / `node:crypto`.
@@ -178,7 +180,16 @@ node --test
 ```
 
 Synthetic Flashback fixtures cover parsing, ZIP writing / verbatim raw copies, trimming,
-markers, splicing, cache discovery, and editor-state scene writes with backup retention.
+markers, splicing, cache discovery, editor-state scene writes with backup retention, REST
+input validation, and full ReplayMod packet scans.
+
+Real-replay acceptance (writes only to a temp dir; source file is hashed before/after):
+
+```powershell
+node scripts/acceptance.mjs <replay> [<replay> ...] --report acceptance.json
+```
+
+See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for the matrix and measured results.
 
 ## Roadmap
 

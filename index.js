@@ -176,8 +176,10 @@ export function formatSummary(analysis) {
     lines.push(`  format      ${meta.fileFormat ?? '?'} v${meta.fileFormatVersion ?? '?'}`);
     lines.push(`  players     ${(meta.players ?? []).length}   markers ${(meta.markers ?? []).length}`);
     if (analysis.packets) {
+      const p = analysis.packets;
       lines.push(
-        `  packets     ${analysis.packets.packetCount} (avg payload ${analysis.packets.averagePayload}B, t=${analysis.packets.firstTimestamp}..${analysis.packets.lastTimestamp})`,
+        `  packets     ${p.packetCount} (avg payload ${p.averagePayload}B, t=${p.firstTimestamp}..${p.lastTimestamp})`
+        + (p.truncated ? '  [TRUNCATED — increase maxPackets for a full scan]' : ''),
       );
     }
     return lines.join('\n');
@@ -583,8 +585,8 @@ export function apply(ctx) {
       'Decode actual block composition from a Flashback replay: parses level chunk packets '
       + 'in level_chunk_cache / level_chunk_caches/ (all shards) and reports per-chunk block histograms '
       + '(which blocks, how many). '
-      + 'Requires the game version to be covered by the bundled state-id table '
-      + '(ships with MC 26.1 data; newer blocks appear as unknown_state_N). '
+      + 'Bundled state-id tables cover MC 26.1, 26.2 and 26.3 (selected by the '
+      + 'replay protocol); state ids outside the chosen table appear as unknown_state_N. '
       + 'The first N packets are usually the spawn area.',
     parameters: {
       path: { type: 'string', required: true, description: 'Absolute path to the Flashback replay archive.' },
@@ -607,7 +609,7 @@ export function apply(ctx) {
         const lines = [
           `Block scan: ${cacheLabel} (${(result.cacheBytes / 1024 / 1024).toFixed(1)} MB)`,
           `  decoded      ${result.decoded} chunk packet(s), ${result.skipped} skipped`,
-          `  mapping      ${result.blockTable} — blocks added after MC 26.1 show as unknown_state_N`,
+          `  mapping      ${result.blockTable} — state ids outside this table show as unknown_state_N`,
         ];
         for (const chunk of result.chunks) {
           const note = chunk.undecodableSections > 0
@@ -649,8 +651,15 @@ export function apply(ctx) {
 
         if (req.method === 'GET' && route === '/api/mc-replay/find') {
           const rootParam = url.searchParams.get('root');
+          let roots;
+          if (rootParam) {
+            const root = resolve(rootParam);
+            if (!existsSync(root)) throw httpProblem(404, `root directory not found: ${root}`);
+            if (!statSync(root).isDirectory()) throw httpProblem(400, `root is not a directory: ${root}`);
+            roots = [root];
+          }
           const result = findReplays({
-            roots: rootParam ? [rootParam] : undefined,
+            roots,
             query: url.searchParams.get('q') ?? '',
             limit: 40,
           });
@@ -658,42 +667,34 @@ export function apply(ctx) {
         }
 
         if (req.method === 'GET' && route === '/api/mc-replay/analyze') {
-          const path = url.searchParams.get('path') ?? '';
-          if (!path || !existsSync(path)) {
-            return send(res, 404, { ok: false, error: `file not found: ${path}` });
-          }
-          const analysis = analyzeCached(path, { scanChunks: url.searchParams.get('fast') !== '1' });
+          const path = requireFilePath(url.searchParams.get('path'));
+          const analysis = userInput(() => analyzeCached(path, { scanChunks: url.searchParams.get('fast') !== '1' }));
           return send(res, 200, { ok: true, analysis });
         }
 
         // Trim preview: chunk-aligned plan, nothing written.
         if (req.method === 'GET' && route === '/api/mc-replay/trim-plan') {
-          const path = url.searchParams.get('path') ?? '';
-          if (!path || !existsSync(path)) {
-            return send(res, 404, { ok: false, error: `file not found: ${path}` });
+          const path = requireFilePath(url.searchParams.get('path'));
+          const fromTick = finiteNumber(url.searchParams.get('from'), 'from', 0);
+          const toTick = finiteNumber(url.searchParams.get('to'), 'to', undefined);
+          if (toTick !== undefined && toTick <= fromTick) {
+            throw httpProblem(400, 'empty range: toTick must be greater than fromTick');
           }
-          const plan = planFlashbackTrim(path, {
-            fromTick: Number(url.searchParams.get('from') ?? 0),
-            toTick: Number(url.searchParams.get('to') ?? Number.MAX_SAFE_INTEGER),
-          });
+          const plan = userInput(() => planFlashbackTrim(path, { fromTick, toTick }));
           return send(res, 200, { ok: true, plan: { ...plan, newMetadata: undefined } });
         }
 
         // Trim execution: POST body { path, fromTick, toTick, output? }.
         if (req.method === 'POST' && route === '/api/mc-replay/trim') {
-          const body = await readJsonBody(req, 1024 * 1024);
-          const path = String(body.path ?? '');
-          if (!path || !existsSync(path)) {
-            return send(res, 404, { ok: false, error: `file not found: ${path}` });
+          const body = requireJsonObject(await readJsonBody(req, 1024 * 1024));
+          const path = requireFilePath(body.path);
+          const fromTick = finiteNumber(body.fromTick, 'fromTick', 0);
+          const toTick = finiteNumber(body.toTick, 'toTick', undefined);
+          if (toTick !== undefined && toTick <= fromTick) {
+            throw httpProblem(400, 'empty range: toTick must be greater than fromTick');
           }
-          if (body.toTick !== undefined && Number(body.toTick) <= Number(body.fromTick ?? 0)) {
-            return send(res, 400, { ok: false, error: 'empty range: toTick must be greater than fromTick' });
-          }
-          const result = trimFlashback(path, {
-            fromTick: Number(body.fromTick ?? 0),
-            toTick: body.toTick === undefined ? undefined : Number(body.toTick),
-            output: typeof body.output === 'string' && body.output.trim() ? body.output.trim() : undefined,
-          });
+          const output = optionalOutputPath(body.output);
+          const result = userInput(() => trimFlashback(path, { fromTick, toTick, output }));
           return send(res, 200, {
             ok: true,
             result: { ...result, newMetadata: undefined, plan: undefined },
@@ -702,57 +703,110 @@ export function apply(ctx) {
 
         // Marker editing: POST body { path, set:[{tick,description,colour?}], delete:[tick], output? }.
         if (req.method === 'POST' && route === '/api/mc-replay/markers') {
-          const body = await readJsonBody(req, 1024 * 1024);
-          const path = String(body.path ?? '');
-          if (!path || !existsSync(path)) {
-            return send(res, 404, { ok: false, error: `file not found: ${path}` });
-          }
+          const body = requireJsonObject(await readJsonBody(req, 1024 * 1024));
+          const path = requireFilePath(body.path);
           const ops = {};
-          if (Array.isArray(body.set)) ops.set = body.set;
-          if (Array.isArray(body.delete)) ops.delete = body.delete;
-          if (typeof body.output === 'string' && body.output.trim()) ops.output = body.output.trim();
-          const result = editMarkers(path, ops);
+          if (body.set !== undefined) {
+            if (!Array.isArray(body.set)) throw httpProblem(400, 'set must be an array');
+            ops.set = body.set;
+          }
+          if (body.delete !== undefined) {
+            if (!Array.isArray(body.delete)) throw httpProblem(400, 'delete must be an array');
+            ops.delete = body.delete;
+          }
+          if ((ops.set?.length ?? 0) === 0 && (ops.delete?.length ?? 0) === 0) {
+            throw httpProblem(400, 'set or delete must be a non-empty array');
+          }
+          const output = optionalOutputPath(body.output);
+          if (output !== undefined) ops.output = output;
+          const result = userInput(() => editMarkers(path, ops));
           return send(res, 200, { ok: true, result });
         }
 
         // Splice preview: chunk-aligned multi-range plan, nothing written.
         if (req.method === 'GET' && route === '/api/mc-replay/splice-plan') {
-          const path = url.searchParams.get('path') ?? '';
-          if (!path || !existsSync(path)) {
-            return send(res, 404, { ok: false, error: `file not found: ${path}` });
-          }
+          const path = requireFilePath(url.searchParams.get('path'));
           let segments;
           try {
-            segments = JSON.parse(url.searchParams.get('segments') ?? '[]');
+            segments = JSON.parse(url.searchParams.get('segments') ?? '');
           } catch (error) {
-            return send(res, 400, { ok: false, error: `invalid segments JSON: ${error.message}` });
+            throw httpProblem(400, `invalid segments JSON: ${error.message}`);
           }
-          const plan = planFlashbackSplice(path, segments);
+          if (!Array.isArray(segments) || segments.length === 0) {
+            throw httpProblem(400, 'segments must be a non-empty array of {fromTick, toTick}');
+          }
+          const plan = userInput(() => planFlashbackSplice(path, segments));
           return send(res, 200, { ok: true, plan: { ...plan, newMetadata: undefined } });
         }
 
         // Splice execution: POST body { path, segments:[{fromTick,toTick}...], output? }.
         if (req.method === 'POST' && route === '/api/mc-replay/splice') {
-          const body = await readJsonBody(req, 1024 * 1024);
-          const path = String(body.path ?? '');
-          if (!path || !existsSync(path)) {
-            return send(res, 404, { ok: false, error: `file not found: ${path}` });
-          }
+          const body = requireJsonObject(await readJsonBody(req, 1024 * 1024));
+          const path = requireFilePath(body.path);
           if (!Array.isArray(body.segments) || body.segments.length === 0) {
-            return send(res, 400, { ok: false, error: 'segments must be a non-empty array of {fromTick, toTick}' });
+            throw httpProblem(400, 'segments must be a non-empty array of {fromTick, toTick}');
           }
-          const result = spliceFlashback(path, body.segments, {
-            output: typeof body.output === 'string' && body.output.trim() ? body.output.trim() : undefined,
-          });
+          const output = optionalOutputPath(body.output);
+          const result = userInput(() => spliceFlashback(path, body.segments, { output }));
           return send(res, 200, { ok: true, result: { ...result, newMetadata: undefined } });
         }
 
         return send(res, 404, { ok: false, error: `unknown route ${route}` });
       } catch (error) {
-        return send(res, 500, { ok: false, error: error.message });
+        const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
+        return send(res, status, { ok: false, error: error.message });
       }
     },
   }), 'mc-replay-tools.routes');
+}
+
+function httpProblem(statusCode, message) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+/** Resolve a required REST path and make sure it is a regular file. */
+function requireFilePath(value) {
+  if (typeof value !== 'string' || value.trim() === '') throw httpProblem(400, 'path is required');
+  const path = resolve(value.trim());
+  if (!existsSync(path)) throw httpProblem(404, `file not found: ${path}`);
+  if (!statSync(path).isFile()) throw httpProblem(400, `not a file: ${path}`);
+  return path;
+}
+
+/** Resolve an optional output path; undefined means "use the library default". */
+function optionalOutputPath(value) {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw httpProblem(400, 'output must be a non-empty path string when provided');
+  }
+  return resolve(value.trim());
+}
+
+/** Parse a finite number REST parameter; empty/undefined uses the fallback. */
+function finiteNumber(value, name, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const number = Number(value);
+  if (!Number.isFinite(number)) throw httpProblem(400, `${name} must be a finite number`);
+  return number;
+}
+
+function requireJsonObject(body) {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw httpProblem(400, 'request body must be a JSON object');
+  }
+  return body;
+}
+
+/** Turn validation errors from the plan/edit libraries into HTTP 400. */
+function userInput(fn) {
+  try {
+    return fn();
+  } catch (error) {
+    if (error.statusCode !== undefined || typeof error.code === 'string') throw error;
+    throw httpProblem(400, error.message);
+  }
 }
 
 /** Read a JSON request body with a size cap. */
@@ -763,7 +817,7 @@ function readJsonBody(req, maxBytes) {
     req.on('data', (chunk) => {
       size += chunk.length;
       if (size > maxBytes) {
-        reject(new Error(`request body too large (>${maxBytes} bytes)`));
+        reject(httpProblem(413, `request body too large (>${maxBytes} bytes)`));
         req.destroy();
         return;
       }
@@ -772,7 +826,7 @@ function readJsonBody(req, maxBytes) {
     req.on('end', () => {
       const text = Buffer.concat(chunks).toString('utf8').trim();
       if (!text) return resolve({});
-      try { resolve(JSON.parse(text)); } catch (error) { reject(new Error(`invalid JSON body: ${error.message}`)); }
+      try { resolve(JSON.parse(text)); } catch (error) { reject(httpProblem(400, `invalid JSON body: ${error.message}`)); }
     });
     req.on('error', reject);
   });
