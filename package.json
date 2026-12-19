@@ -26,6 +26,7 @@
     "locale",
     "scripts",
     "export-mp4.cmd",
+    "setup-portable.cmd",
     "docs",
     "README.md",
     "README.en.md",

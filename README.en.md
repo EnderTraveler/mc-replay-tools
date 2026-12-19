@@ -252,6 +252,14 @@ paths and Java runtime are still machine-specific, so other users must export th
 embed the account `accessToken` (a credential): do not share or commit them; export a fresh one if it expires.
 The path can also be supplied through the `MC_REPLAY_LAUNCH_SCRIPT` environment variable.
 
+**One-click portable installer:** double-click `setup-portable.cmd` in the repo root, or run
+`node scripts/setup-portable.mjs [--target-dir <dir>] [--no-java]`. It downloads MC 26.2 + Fabric 0.19.3, 138 libraries,
+5059 assets and Java 25 runtime from BMCLAPI / MC Light Speed Mirror, downloads the 6 required mods from Modrinth/GitHub,
+writes the merged Fabric profile, default `options.txt`/Flashback config, an enabled `config/flashback-mcp.json`, and
+relative-path `launch-offline.cmd`.
+Default target is the sibling `..\mc-replay-portable`; downloads are resumable and SHA1-verified; `--no-java` skips the runtime.
+Afterwards put replay `.zip` files into `<target>\.minecraft\versions\26.2-Fabric_0.19.3\flashback\replays\`.
+
 **Self-contained portable bundle (built locally):** `D:\DSH\mc-replay-portable\` (about 1.28 GB, not tracked in git)
 contains its own Java 25 runtime, `.minecraft` with Fabric 0.19.3, 138 libraries, 5059 assets (about 462 MB), mods/config
 and sample replays. MC 26.2 metadata, client, libraries and assets were downloaded from BMCLAPI and the BMCLAPI-compatible

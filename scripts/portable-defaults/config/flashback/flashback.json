@@ -1,0 +1,139 @@
+{
+  "configVersion": 2,
+  "keybinds": {
+    "pause": "p",
+    "copy": "ctrl+c",
+    "paste": "ctrl+v",
+    "undo": "ctrl+z",
+    "redo": "ctrl+y",
+    "mark_in": "i",
+    "mark_out": "o",
+    "clear_in": "ctrl+i",
+    "clear_out": "ctrl+o",
+    "zoom_in": "equal",
+    "zoom_out": "minus",
+    "add_camera": "none",
+    "timeline_zoom_scroll": "scroll",
+    "timeline_move_scroll": "ctrl+scroll",
+    "roll_cw": "none",
+    "roll_ccw": "none"
+  },
+  "recordingControls": {
+    "controlsLocation": "RIGHT",
+    "automaticallyStart": false,
+    "automaticallyFinish": true,
+    "showRecordingToasts": true,
+    "quicksave": true
+  },
+  "recording": {
+    "markDimensionChanges": true,
+    "recordHotbar": true,
+    "localPlayerUpdatesPerSecond": 20,
+    "recordVoiceChat": true,
+    "recordBobbyIntoReplay": false
+  },
+  "exporting": {
+    "defaultExportFilename": "%date%T%time%",
+    "exportRenderDummyFrames": 0,
+    "useSystemFFmpeg": false
+  },
+  "keyframes": {
+    "defaultInterpolationType": "SMOOTH",
+    "useRealtimeInterpolation": true
+  },
+  "editorMovement": {
+    "flightDirection": "HORIZONTAL",
+    "flightMomentum": 1.0,
+    "flightLockX": false,
+    "flightLockY": false,
+    "flightLockZ": false,
+    "flightLockYaw": false,
+    "flightLockPitch": false
+  },
+  "marker": {
+    "markerOptions1": {
+      "color": "RED",
+      "customRGB": "#FF0000",
+      "savePosition": true,
+      "description": ""
+    },
+    "markerOptions2": {
+      "color": "RED",
+      "customRGB": "#FF0000",
+      "savePosition": true,
+      "description": ""
+    },
+    "markerOptions3": {
+      "color": "RED",
+      "customRGB": "#FF0000",
+      "savePosition": true,
+      "description": ""
+    },
+    "markerOptions4": {
+      "color": "RED",
+      "customRGB": "#FF0000",
+      "savePosition": true,
+      "description": ""
+    }
+  },
+  "overlay": {
+    "rtcOverlay": false
+  },
+  "advanced": {
+    "disableIncreasedFirstPersonUpdates": false,
+    "disableThirdPersonCancel": false,
+    "synchronizeTicking": false,
+    "ignoredCustomPayloads": ""
+  },
+  "internal": {
+    "recentReplays": [
+      "D:\\DSH\\mc-replay-portable\\.minecraft\\versions\\26.2-Fabric_0.19.3\\flashback\\replays\\acceptance-trim-26.2-0-6000.zip",
+      "D:\\mc\\.minecraft\\versions\\26.2-Fabric_0.19.3\\flashback\\replays\\acceptance-trim-26.2-0-6000.zip",
+      "D:\\mc\\.minecraft\\versions\\1.21.11-Fabric 0.18.4\\flashback\\replays\\2026-07-18T15_05_39.zip",
+      "D:\\mc\\.minecraft\\versions\\1.21.11-Fabric 0.18.4\\flashback\\replays\\2026-06-29T18_52_12.zip",
+      "D:\\mc\\.minecraft\\versions\\1.21.11-Fabric 0.18.4\\flashback\\replays\\2026-04-10T18_47_10.zip",
+      "D:\\mc\\.minecraft\\versions\\1.21.11-Fabric 0.18.4\\flashback\\replays\\2026-04-01T16_02_45.zip"
+    ],
+    "openedWindows": [],
+    "nextUnsupportedModLoaderWarning": 0,
+    "filterUnnecessaryPackets": true,
+    "signedRenderFilter": false,
+    "viewedTipsOfTheDay": 32767,
+    "showTipOfTheDay": true,
+    "nextTipOfTheDay": 1797758570315,
+    "replaySorting": "CREATED_DATE",
+    "sortDescending": true,
+    "defaultOverrideFov": 70.0,
+    "enableOverrideFovByDefault": false,
+    "nfdUsePortal": true
+  },
+  "internalExport": {
+    "resolution": [
+      1920,
+      1080
+    ],
+    "framerate": [
+      60.0
+    ],
+    "projection": "PERSPECTIVE",
+    "orthographicZoom": [
+      1.0
+    ],
+    "resetRng": false,
+    "ssaa": false,
+    "noGui": true,
+    "depthMap": false,
+    "container": "MP4",
+    "videoCodec": "H264",
+    "selectedVideoEncoder": [
+      0
+    ],
+    "useMaximumBitrate": false,
+    "recordAudio": true,
+    "transparentBackground": false,
+    "audioCodec": "MP3",
+    "stereoAudio": true,
+    "defaultExportPath": "D:\\DSH\\mc-replay-portable\\exports"
+  },
+  "forceDefaultExportSettings": {}
+}

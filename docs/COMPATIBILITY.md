@@ -256,6 +256,65 @@ version directory: `launch-offline.cmd` (wrapper) and `launch-offline.ps1`.
     (`portable-smoke.mp4` 712,318 bytes); those outputs remain in `exports/`
     for comparison.
 
+### One-click portable installer (tested 2026-12-19)
+
+`scripts/setup-portable.mjs` (double-click wrapper: `setup-portable.cmd`) builds a
+new bundle from scratch into `--target-dir` (default: sibling
+`..\mc-replay-portable` next to the plugin repo). It downloads and verifies:
+
+- MC 26.2 version JSON + asset index from BMCLAPI; client jar from BMCLAPI2 (curl);
+  libraries and 5059 assets from MC Light Speed Mirror (`bsmirror.hkmc.online`,
+  with `mirror.hkmc.online` / BMCLAPI2 / official fallbacks); Fabric 0.19.3
+  profile from BMCLAPI fabric-meta
+- 411-file Java 25 runtime `java-runtime-epsilon` **25.0.5.1-1** from Mojang's
+  runtime list/manifest (BMCLAPI metadata, official piston-data for the files)
+- the 6 minimal mods: 5 from Modrinth CDN, FlashbackMCP from its GitHub v1.0.0
+  release; SHA1/size verified
+- default `options.txt` (OpenGL), Flashback config with target-specific
+  `defaultExportPath`, `config/flashback/imgui.ini`, merged
+  `26.2-Fabric_0.19.3.json`, generated relative-path `launch-offline.ps1/.cmd`,
+  and a README with BMCLAPI/MC Light Speed Mirror attribution
+
+The installer is resumable: existing files with matching SHA1/size are skipped.
+`--no-java` skips the 101 MB runtime download. It uses `curl.exe` for individual
+mods and large files via `-k` (certificate-expired bsmirror/GitHub) but verifies
+every hash; Node HTTP has a stall watchdog and fresh-connection agent.
+
+**Fresh-directory test (`D:\DSH\mc-replay-install-test`):**
+
+- Metadata/client/138 libraries/5059 assets/411 runtime files downloaded and
+  verified; 5 of 6 mods downloaded fresh. The 202 MB Flashback jar from Modrinth
+  was slow on this network (~30 KB/s single stream). The script's parallel
+  1 MiB range downloader got 150/193 chunks in ~9 min before one range stalled,
+  so for this test run the matching, SHA1-verified `Flashback-0.43.4` jar was
+  seeded from the existing local bundle; the installer verified and skipped it.
+- Installer then completed configs/launch scripts and exited 0; generated
+  `install-report.json` records 138 libraries, 96 classpath entries (95 + client),
+  6 mods, asset index `5c8c41…`, runtime `25.0.5.1-1`, and fresh installed Java
+  reports `openjdk 25.0.5.1`.
+- All 95 generated classpath library entries exist in the fresh target's
+  `.minecraft\libraries`; generated Flashback `defaultExportPath` points to
+  `D:\DSH\mc-replay-install-test\exports`; options has
+  `preferredGraphicsBackend:"opengl"`.
+- **Launch + export verification of the fresh target (passed):** the generated
+  `launch-offline.cmd` through `launch-pcl.ps1 -LaunchScript` exited 0 in 23.2 s;
+  the bridge came up as `state=menu` with `gameDir=D:\DSH\mc-replay-install-test\...`;
+  `export-mp4.mjs` opened the sample replay and exported ticks 1211..1241 at
+  640x360@30 (H.264 + MP3) to `exports\wizard-install-test.mp4` — **697,293
+  bytes**, exit 0. This was tested while the user's 1.21.11 game was running;
+  our 26.2 window was closed afterwards.
+- **MCP config fix found by that test:** the installer initially omitted
+  `config/flashback-mcp.json`, so the first fresh launch reached the title
+  screen but never exposed the bridge. `setup-portable.mjs` now writes
+  `config/flashback-mcp.json` with `enabled:true`, port `25599`, and a random
+  64-hex token; after adding it the launch/bridge/export test above passed.
+- Note for slow networks: if the 202 MB Flashback download times out, rerun the
+  installer (verified files are skipped) or copy a matching Flashback jar into
+  target `mods`; the installer verifies SHA1 and skips it. The parallel ranged
+  downloader is implemented (1 MiB chunks, 32 connections, per-chunk retries,
+  SHA1 verification) and was exercised for 150/193 chunks on this network; the
+  final test used the cached-verified Flashback jar as described above.
+
 Run the same checks on any recording:
 
 ```powershell

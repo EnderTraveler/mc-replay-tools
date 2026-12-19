@@ -259,6 +259,16 @@ node scripts/export-wizard.mjs --launch-script "C:\Users\you\Desktop\启动 26.2
 
 ### 自包含便携包（本机已构建）
 
+想从零重建便携包（自动下载 MC 26.2 + Fabric + Java 25 + 必需模组），双击根目录的 `setup-portable.cmd`，或运行：
+
+```powershell
+node scripts/setup-portable.mjs
+node scripts/setup-portable.mjs --target-dir "D:\some\dir\mc-replay-portable"
+```
+
+脚本会从 BMCLAPI / MC光速镜像源下载 26.2 版本、138 个 libraries、5059 个 assets、Java 25 运行时，并从 Modrinth/GitHub 下载 6 个必需模组，生成合并后的 Fabric 版本 JSON、默认 `options.txt`/Flashback 配置、已启用 bridge 的 `config/flashback-mcp.json` 与纯相对路径的 `launch-offline.cmd`。默认目标是仓库同级的 `..\mc-replay-portable`；`--target-dir` 可改；`--no-java` 可跳过运行时（之后需用 `--java` 指定 Java）。下载可断点续跑（已有且哈希匹配的文件跳过），全程校验 SHA1。
+安装后把回放 `.zip` 放进 `<目标>\\.minecraft\\versions\\26.2-Fabric_0.19.3\\flashback\\replays\\`，再用向导 `--game-dir <版本目录>` 即可。
+
 本机已在仓库外构建了一个可整体移动的离线包：`D:\DSH\mc-replay-portable\`（约 1.28 GB，**不提交 git**）。
 目录内自带 Java 25 运行时、独立 `.minecraft`、Fabric 0.19.3、138 个 libraries、5059 个 assets（共约 462 MB）以及 mods/config 和示例回放；下载自 BMCLAPI / BMCLAPI 兼容的国内镜像 **MC光速镜像源**，client / libraries / assets 的 SHA1 全部校验通过。
 
