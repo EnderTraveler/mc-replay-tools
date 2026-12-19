@@ -248,6 +248,15 @@ node scripts/export-wizard.mjs --pcl-path "D:\mc\PCL2_CE_Release_x64.exe"
 
 自动启动要求启动器当前选中的实例名与向导的 `--game-dir` 目录名一致（默认 `26.2-Fabric_0.19.3`）；不一致会报错提示先选择一次。实例必须有 Flashback + FlashbackMCP 并开启过 MCP。
 
+**用启动器导出的启动脚本（任何启动器）**：如果启动器支持“导出启动脚本”，可以直接把生成的 `.bat` / `.cmd` 交给向导，不依赖 PCL 界面自动化：
+
+```powershell
+node scripts/export-wizard.mjs --launch-script "C:\Users\you\Desktop\启动 26.2-Fabric_0.19.3.bat"
+```
+
+已用 PCL 导出的 `启动 26.2-Fabric_0.19.3.bat` 实测：脚本启动 26.2 成功，bridge 随后到达 `state=menu`。
+注意：这类脚本通常内嵌账号 `accessToken`（凭据），不要发给别人、不要提交到仓库；令牌过期后从启动器重新导出即可。向导也能通过环境变量 `MC_REPLAY_LAUNCH_SCRIPT` 读取脚本路径。
+
 > 环境提醒：本机 Minecraft 26.2 默认 Vulkan 后端时，Sodium 的 Vulkan 渲染路径会让 Flashback 导出崩溃
 > （`Cannot wait on a fence for the current submit`）；在 `options.txt` 把
 > `preferredGraphicsBackend` 改为 `"opengl"` 后导出正常（旧配置已备份为 `options.txt.backup-20261217-vulkan`）。

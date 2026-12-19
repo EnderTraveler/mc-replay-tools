@@ -6,7 +6,8 @@
  *    existing camera-keyframe / export range).
  * 2. Lets the user pick a replay and a time range (tick or mm:ss / hh:mm:ss).
  * 3. If the FlashbackMCP bridge is not reachable, auto-launches Minecraft
- *    through PCL Living Fork (scripts/launch-pcl.ps1).
+ *    through a supported PCL launcher or a launcher-exported .bat/.cmd
+ *    launch script (scripts/launch-pcl.ps1).
  * 4. Runs scripts/export-mp4.mjs, which opens the replay, starts the Flashback
  *    export, polls progress and verifies the MP4.
  *
@@ -36,6 +37,9 @@ function usage() {
   --pcl-path <exe>   Launcher executable used for auto-launch. Supported: PCL Living Fork,
                      official Plain Craft Launcher 2, PCL2 CE. Default: $PCL_EXE, else
                      ${DEFAULT_PCL}, else the first supported launcher found beside .minecraft
+  --launch-script <bat>  Run an exported launcher script (.bat/.cmd) instead of PCL UI
+                     automation. Works with any launcher that can export a launch script.
+                     Exported scripts may contain your account access token: keep private.
   --width <N>        Video width (default 1920)
   --height <N>       Video height (default 1080)
   --fps <N>          Frame rate (default 60)
@@ -50,6 +54,7 @@ function parseOptions(argv) {
   const opts = {
     gameDir: DEFAULT_GAME_DIR,
     pclPath: process.env.PCL_EXE || null,
+    launchScript: process.env.MC_REPLAY_LAUNCH_SCRIPT || null,
     width: 1920,
     height: 1080,
     fps: 60,
@@ -68,6 +73,7 @@ function parseOptions(argv) {
       case '--help': case '-h': usage(); process.exit(0); break;
       case '--game-dir': opts.gameDir = resolve(value()); break;
       case '--pcl-path': opts.pclPath = value(); break;
+      case '--launch-script': opts.launchScript = resolve(value()); break;
       case '--width': opts.width = Number(value()); break;
       case '--height': opts.height = Number(value()); break;
       case '--fps': case '--framerate': opts.fps = Number(value()); break;
@@ -294,15 +300,26 @@ async function main() {
     try { status = await flashbackStatus({ timeoutMs: 2500 }); } catch { /* not running */ }
     if (!status) {
       if (!opts.autoLaunch) { console.error('FlashbackMCP bridge 不可用，且已指定 --no-launch。请先启动游戏。'); process.exitCode = 1; return; }
-      const launcherPath = pickLauncher(opts);
-      if (!existsSync(launcherPath)) {
-        console.error('游戏未运行，且没有找到可用的 PCL 启动器。请用 --pcl-path 指定 Plain Craft Launcher 2.exe / PCL2_CE_Release_x64.exe / PCL-Living-Fork。');
-        process.exitCode = 1; return;
+      let launcherArgs;
+      if (opts.launchScript) {
+        if (!existsSync(opts.launchScript)) {
+          console.error(`启动脚本不存在: ${opts.launchScript}`);
+          process.exitCode = 1; return;
+        }
+        console.log(`游戏未运行，使用启动脚本启动 Minecraft: ${opts.launchScript}`);
+        launcherArgs = ['-LaunchScript', opts.launchScript, '-VersionName', basename(opts.gameDir)];
+      } else {
+        const launcherPath = pickLauncher(opts);
+        if (!existsSync(launcherPath)) {
+          console.error('游戏未运行，且没有找到可用的 PCL 启动器。请用 --pcl-path 指定 Plain Craft Launcher 2.exe / PCL2_CE_Release_x64.exe / PCL-Living-Fork，或用 --launch-script 指定启动器导出的 .bat/.cmd 启动脚本。');
+          process.exitCode = 1; return;
+        }
+        console.log(`游戏未运行，自动通过启动器启动 Minecraft: ${launcherPath}`);
+        launcherArgs = ['-PclPath', launcherPath, '-VersionName', basename(opts.gameDir)];
       }
-      console.log(`游戏未运行，自动通过启动器启动 Minecraft: ${launcherPath}`);
       const launch = spawnSync('powershell.exe', [
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(HERE, 'launch-pcl.ps1'),
-        '-PclPath', launcherPath, '-VersionName', basename(opts.gameDir),
+        ...launcherArgs, '-TimeoutSeconds', '300',
       ], { stdio: 'inherit' });
       if (launch.status !== 0) { console.error(`自动启动失败（退出码 ${launch.status}）`); process.exitCode = launch.status || 1; return; }
       const deadline = Date.now() + 6 * 60_000;

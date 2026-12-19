@@ -145,6 +145,30 @@ Notes from real runs:
 - `launch-pcl.ps1` is saved as UTF-8 with BOM so Windows PowerShell 5.1 reads
   its Chinese UI strings (`启动游戏` etc.) correctly. Keep the BOM when editing.
 
+### Launcher-exported launch script fallback (tested 2026-12-19)
+
+The wizard/helper also accepts a launch script exported by the launcher:
+`--launch-script "<file.bat|file.cmd>"` (or env `MC_REPLAY_LAUNCH_SCRIPT`).
+This bypasses PCL UI automation and works with any launcher that can export a
+launch script.
+
+- Inspected the user-supplied PCL script `启动 26.2-Fabric_0.19.3.bat`
+  (`-Dminecraft.launcher.version=408`): its Java path, 96 classpath entries,
+  assets, gameDir and natives folder all exist; the command targets
+  `26.2-Fabric_0.19.3` with the expected modpack native dir.
+- It embeds a 1084-character access token (identical to PCL's
+  `LatestLaunch.bat` export). Treat the script as a credential: do not copy,
+  print, publish or commit it; tokens expire, so re-export after a failed login.
+- Actual launch test via the new helper branch (`launch-pcl.ps1 -LaunchScript
+  "...\\启动 26.2-Fabric_0.19.3.bat" -VersionName 26.2-Fabric_0.19.3`): the
+  script started MC 26.2 (pid 22696, window `Minecraft* 26.2`); the helper
+  reported the running game and exited 0 after 46.2 s. The FlashbackMCP bridge
+  then came up at `state=menu` with
+  `gameDir=D:\\mc\\.minecraft\\versions\\26.2-Fabric_0.19.3`.
+- The helper now matches the game window against the target major version
+  (`VersionName`, e.g. `26.2`) so an unrelated Minecraft version window is not
+  mistaken for the target instance.
+
 Run the same checks on any recording:
 
 ```powershell

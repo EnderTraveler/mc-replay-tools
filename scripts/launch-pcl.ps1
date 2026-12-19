@@ -1,11 +1,13 @@
 ﻿param(
   [string]$PclPath = 'D:\mc\PCL-Living-Fork-1.6.2.exe',
   [string]$VersionName = '26.2-Fabric_0.19.3',
+  [string]$LaunchScript = '',
   [int]$TimeoutSeconds = 300
 )
 
-# Auto-launch Minecraft through a PCL launcher using Windows UI Automation.
-# Supported launchers:
+# Auto-launch Minecraft either through a PCL launcher (Windows UI Automation)
+# or through a launcher-exported .bat/.cmd launch script (works with any launcher
+# that can export one). PCL UI automation supports:
 #   - PCL Living Fork (native BtnLaunch automation id + InvokePattern)
 #   - official Plain Craft Launcher 2 (custom launch button -> coordinate click)
 #   - PCL2 Community Edition (custom launch button -> coordinate click)
@@ -32,10 +34,13 @@ public static class PclNativeUi {
 }
 "@
 
+$targetMcVersion = if ($VersionName -match '^(\d+\.\d+)') { $Matches[1] } else { '' }
+
 function Get-GameProcess {
   # PCL Living Fork / official PCL start java.exe; PCL2 CE starts javaw.exe.
   Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.ProcessName -match '^javaw?$' -and $_.MainWindowTitle -match 'Minecraft'
+    $_.ProcessName -match '^javaw?$' -and $_.MainWindowTitle -match 'Minecraft' `
+      -and (-not $targetMcVersion -or $_.MainWindowTitle -match [regex]::Escape($targetMcVersion))
   } | Select-Object -First 1
 }
 
@@ -47,6 +52,20 @@ function Get-LauncherProcess {
 }
 
 if (Get-GameProcess) { Write-Output 'Minecraft is already running.'; exit 0 }
+
+if ($LaunchScript) {
+  if (-not (Test-Path -LiteralPath $LaunchScript)) { Write-Error "Launch script not found: $LaunchScript"; exit 2 }
+  Write-Output "Starting Minecraft via launch script: $LaunchScript"
+  Start-Process -FilePath $LaunchScript -WorkingDirectory (Split-Path $LaunchScript -Parent) | Out-Null
+  $launchDeadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  while ((Get-Date) -lt $launchDeadline) {
+    Start-Sleep -Milliseconds 700
+    $launchedGame = Get-GameProcess
+    if ($launchedGame) { Write-Output "Minecraft is running (pid $($launchedGame.Id))."; exit 0 }
+  }
+  Write-Error "Minecraft did not start within $TimeoutSeconds seconds."
+  exit 1
+}
 
 # Wait out PCL's post-exit world backup: invoking launch during it is ignored
 # ("启动被阻止：正在备份或恢复存档"). Living Fork, official PCL and CE keep
