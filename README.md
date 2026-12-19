@@ -270,7 +270,7 @@ node scripts/export-wizard.mjs --game-dir "D:\DSH\mc-replay-portable\.minecraft\
 ```
 
 向导发现版本目录有 `launch-offline.cmd` 时会自动使用它，不再走 PCL 界面自动化。
-便携包内已将 Essential（离线启动会弹更新阻塞）和 Xaero 三件套（打开回放触发 `Registry is not frozen yet!`）移到 `disabled-mods\`，`options.txt` 用 OpenGL 后端；实测向导自动启动 → 打开回放 → 导出短 MP4（712,096 字节）成功。
+便携包已裁到 **6 个启用模组**（Flashback、FlashbackMCP、Fabric API、chesttracker、YACL、nuit；其余 94 个在 `disabled-mods\`）。前两者是渲染/bridge，chesttracker + YACL 提供回放用到的 `whereisit:criteria_supplier` registry，nuit 提供 `nuit:skybox_type` registry；缺任一会报 `Missing registry`。Essential（离线更新弹窗）、Xaero（打开回放触发 `Registry is not frozen yet!`）以及其余 QoL/性能模组都已禁用；`options.txt` 用 OpenGL 后端。实测最小 6 模组下向导自动启动 → 打开回放 → 导出短 MP4（**697,319 字节**）成功。
 详情、下载来源与校验结果见 `D:\DSH\mc-replay-portable\README.md`；构建脚本与元数据在包内 `.setup\`。
 
 > 环境提醒：本机 Minecraft 26.2 默认 Vulkan 后端时，Sodium 的 Vulkan 渲染路径会让 Flashback 导出崩溃

@@ -198,12 +198,18 @@ version directory: `launch-offline.cmd` (wrapper) and `launch-offline.ps1`.
   Download counts/sizes: 138/138 libraries, 5059/5059 assets, client; final
   hash verification found **0 missing, 0 mismatched**. `client` failure caused
   by slow BMCLAPI endpoint was avoided by using bmclapi2.
-- **Copied content:** existing Java runtime (100 MB), 100 instance mods,
-  `config`, options, `CustomSkinLoader`, sample replay
+- **Copied content:** existing Java runtime (100 MB), the instance mods
+  (later slimmed to **6 active / 94 disabled**), `config`, options,
+  `CustomSkinLoader`, sample replay
   `acceptance-trim-26.2-0-6000.zip` (+ `2026-10-05T13_01_12.zip`) and editor
   state. Portable `options.txt` is set to `preferredGraphicsBackend:"opengl"`,
   Flashback default export path points to the bundle's `exports`.
-- **Mod adjustments for reliable offline replay export:**
+- **Mod slimming for reliable offline replay export (final: 6 active):**
+  `mods/` keeps only `Flashback-0.43.4`, `flashback-mcp-1.0.0+mc26.2`,
+  `fabric-api-0.161.0+26.2`, `chesttracker-2.8.3+26.2`,
+  `yet_another_config_lib_v3-3.9.6+26.2-fabric` and
+  `nuit-fabric-1.0.0-beta.4+mc26.2`; the other 94 files are in
+  `disabled-mods/` (including pre-existing `.jar.disabled` files).
   - Essential (2 jars + `essential/` loader data) moved to `disabled-mods/`:
     its loader update prompt (`Updating Essential...` / Update Now / Skip
     Update) blocked the next offline launch. Setting
@@ -212,8 +218,16 @@ version directory: `launch-offline.cmd` (wrapper) and `launch-offline.ps1`.
     after Essential was removed, opening the replay threw
     `IllegalStateException: Registry is not frozen yet!` at
     `xaero.lib.common.config.channel.register.ConfigChannelRegistry.iterator`
-    during `CommonEvents.serverStarting`. With both sets disabled the wizard
-    flow exports successfully.
+    during `CommonEvents.serverStarting`.
+  - Minimal-set probe: Flashback + MCP + fabric-api (+voicechat) alone failed
+    opening the replay with `Missing registry: ResourceKey[minecraft:root /
+    whereisit:criteria_supplier]`. Adding `chesttracker` + its dependency
+    `yet_another_config_lib_v3` + `nuit` (+ViaFabricPlus/Jade/voicechat) worked;
+    removing `voicechat`, `Jade`, `ViaFabricPlus` still worked; removing `nuit`
+    then failed with `Missing registry: ResourceKey[minecraft:root /
+    nuit:skybox_type]`. Thus chesttracker+YACL (whereisit registry) and nuit
+    (nuit registry) are required for this sample replay; other mods including
+    voicechat, Jade, ViaFabricPlus, Sodium and all Xaero mods are disabled.
 - **Relative launch script:** `launch-offline.cmd` → `launch-offline.ps1`.
   `GAME_DIR=$PSScriptRoot`; `McHome=..\..`; classpath entries are resolved from
   `McHome`; natives/assets are in-bundle; Java defaults to
@@ -223,20 +237,24 @@ version directory: `launch-offline.cmd` (wrapper) and `launch-offline.ps1`.
   account is offline `test` with a dummy UUID/token; Realms 401/JWT logs are
   expected and non-blocking.
 - **Verified launch:** portable script through `launch-pcl.ps1 -LaunchScript`:
-  exit 0 in 44.9 s (first run with all mods) and 38.3 s after disabling
-  Essential; bridge then reached `state=menu`. Process audit confirmed
+  exit 0 in 20.7–23.7 s with the final 6-mod set (earlier runs: 44.9 s with all
+  mods, 38.3 s after disabling Essential); bridge then reached `state=menu`.
+  Process audit confirmed
   `--gameDir`, `--assetsDir` and all classpath entries pointed into
   `D:\DSH\mc-replay-portable\...` (not the old instance); log reported
   OpenGL backend, Flashback 0.43.4 and FlashbackMCP 1.0.0.
-- **Verified export from the portable bundle:**
-  - Direct `scripts/export-mp4.mjs` smoke run (before disabling the two mod
-    sets): `exports\portable-smoke.mp4`, 640x360@30, ticks 1211..1241, H.264
-    + MP3, 712,318 bytes, exit 0.
-  - Full **agent auto-detect path** after disabling Essential + Xaero:
+- **Verified export from the portable bundle (final 6-mod set):**
+  - Direct `scripts/export-mp4.mjs` smoke run: `exports\minimal6-smoke.mp4`
+    (also `minimal-smoke.mp4` with an intermediate set), 640x360@30, ticks
+    1211..1241, H.264 + MP3, 697,382 bytes, exit 0.
+  - Full **agent auto-detect path**:
     `export-wizard.mjs --game-dir <portable version dir>` found
     `launch-offline.cmd`, launched it via the helper, waited for the bridge,
     opened the replay and exported ticks 1211..1241 at 640x360@30 →
-    `exports\wizard-portable-auto.mp4`, 712,096 bytes, exit 0.
+    `exports\wizard-portable-auto.mp4`, **697,319 bytes**, exit 0.
+  - Earlier, before the 6-mod slimming, the same path produced 712,096 bytes
+    (`portable-smoke.mp4` 712,318 bytes); those outputs remain in `exports/`
+    for comparison.
 
 Run the same checks on any recording:
 

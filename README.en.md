@@ -263,9 +263,12 @@ directory has `launch-offline.cmd`, which resolves everything relatively (no mac
 node scripts/export-wizard.mjs --game-dir "D:\DSH\mc-replay-portable\.minecraft\versions\26.2-Fabric_0.19.3"
 ```
 
-Essential (offline update prompt) and the three Xaero mods (replay-open registry error) are moved to `disabled-mods\`;
-`options.txt` uses the OpenGL backend. The wizard auto-detection path was tested end to end (auto-launch → open replay →
-short MP4 export, 712,096 bytes). See `D:\DSH\mc-replay-portable\README.md` and `.setup\` for sources/checks/build scripts.
+The bundle now enables only **6 mods** (Flashback, FlashbackMCP, Fabric API, chesttracker, YACL, nuit); the other 94
+are in `disabled-mods\`. chesttracker + YACL provide the replay's `whereisit:criteria_supplier` registry and nuit provides
+`nuit:skybox_type` — removing either fails with `Missing registry`. Essential (offline update prompt), the three Xaero
+mods (replay-open registry error) and all other QoL/performance mods are disabled; `options.txt` uses the OpenGL backend.
+The minimal 6-mod wizard auto-detection path was tested end to end (auto-launch → open replay → short MP4 export,
+697,319 bytes). See `D:\DSH\mc-replay-portable\README.md` and `.setup\` for sources/checks/build scripts.
 
 > Environment note: on this machine Minecraft 26.2's default Vulkan backend + Sodium crashed inside Flashback export
 > (`Cannot wait on a fence for the current submit`). Setting `preferredGraphicsBackend:"opengl"` in `options.txt`
