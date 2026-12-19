@@ -44,7 +44,7 @@ directly from your DeepSeek Harness agent, with zero dependencies.
 | 找到文件 | ✅ | ✅ |
 | 无损裁剪 | ✅ | 🚧 计划中 |
 | marker 编辑 | ✅ | 🚧 计划中 |
-| MP4 导出 | 🚧 插件侧导出编排已支持；实际编码需游戏内 Flashback Export | 🚧 计划中 |
+| MP4 导出 | ✅ 通过 FlashbackMCP bridge + 随插件附带的导出 CLI/向导（见“MP4 导出”） | 🚧 计划中 |
 
 ## 快速开始
 
@@ -73,7 +73,7 @@ Agent 会依次调用 `mc_replay_find` → `mc_replay_inspect` → `mc_replay_tr
 | `mc_replay_camera` | 摄像头关键帧读写（编辑器 editor_states JSON）：camera 定点/ camera_orbit 环绕/ track_entity 跟拍/ freeze 定格。游戏 30 秒自动保存该文件——写入前有 35 秒静默锁检，需先关闭游戏内编辑器 |
 | `mc_replay_blocks` | 从 `level_chunk_cache` / `level_chunk_caches/`（全部 shard）解码区块包，输出逐区块方块直方图；按回放协议选择 MC 26.1 / 26.2 / 26.3 映射表，表外 state id 显示为 `unknown_state_N` |
 | `mc_replay_events` | 从 Flashback（MC 26.1–26.3）解码事件，带 tick 与秒数：`system_chat`（玩家聊天、进退服与死亡提示、命令反馈）、签名 `player_chat`（发送者 + 明文）、`player_info` ADD_PLAYER（`player_list_add`）与 `player_remove`（`player_list_remove`）；支持 `fromTick` / `toTick` 与 `limit` / `offset`。玩家列表代表客户端 tab 列表变化，不等同于确定的连接状态 |
-| `mc_replay_export` | 从 editor state 生成 Flashback 视频导出计划：场景、导出 tick 范围、时长/帧数估算、Flashback 配置里的分辨率/fps/容器/编码器、输出路径建议、CAMERA 关键帧统计；`execute:true` + `fromTick`/`toTick` 会把 In/Out 范围安全写入场景（备份 + 重解析验证）。**不负责实际编码/渲染**，MP4 仍由游戏内 Flashback Export 生成 |
+| `mc_replay_export` | 从 editor state 生成 Flashback 视频导出计划：场景、导出 tick 范围、时长/帧数估算、Flashback 配置里的分辨率/fps/容器/编码器、输出路径建议、CAMERA 关键帧统计；`execute:true` + `fromTick`/`toTick` 会把 In/Out 范围安全写入场景（备份 + 重解析验证）。**不负责实际编码/渲染**；实际 MP4 由随插件附带的 `scripts/export-mp4.mjs` / `export-wizard.mjs` 通过 FlashbackMCP bridge 生成（见“MP4 导出”） |
 
 **自带 skill**：插件内置一个 `mc-replay` skill（操作手册），Agent 加载后即掌握
 标准工作流（找→析→钻→剪，先预演再执行）、"从动作数据可以诚实地推断什么 /

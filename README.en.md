@@ -45,7 +45,7 @@ Plus a Web panel: drag-select a range on the timeline, preview the cut, export.
 | Find files | ✅ | ✅ |
 | Lossless trim | ✅ | 🚧 planned |
 | Marker editing | ✅ | 🚧 planned |
-| MP4 export | 🚧 plugin-side export planning supported; actual encoding uses in-game Flashback Export | 🚧 planned |
+| MP4 export | ✅ via the FlashbackMCP bridge + bundled export CLI/wizard (see "MP4 export") | 🚧 planned |
 
 ## Quick start
 
@@ -74,7 +74,7 @@ The agent chains `mc_replay_find` → `mc_replay_inspect` → `mc_replay_trim`.
 | `mc_replay_camera` | Camera keyframe read/write in the editor state JSON: camera (position), camera_orbit (orbit), track_entity (follow), freeze. The game autosaves that file every 30s — writes are locked while it was touched within 35s; close the in-game editor first |
 | `mc_replay_blocks` | Decode `level_chunk_cache` / `level_chunk_caches/` (all shards) chunk packets into per-chunk block histograms; picks the MC 26.1 / 26.2 / 26.3 state-id table from the replay protocol, unknown ids show as `unknown_state_N` |
 | `mc_replay_events` | Extract events from Flashback replays (MC 26.1–26.3) with tick and seconds: `system_chat` (player chat lines, join/leave and death notices, command feedback), signed `player_chat` (sender + plain message), `player_info` ADD_PLAYER (`player_list_add`) and `player_remove` (`player_list_remove`); supports `fromTick` / `toTick` and `limit` / `offset`. Player-list events reflect the client's tab list, not a definite connection state |
-| `mc_replay_export` | Build a Flashback video export plan from an editor state: scene, export tick range, duration/frame estimate, resolution/fps/container/codec from Flashback config, suggested output path and CAMERA keyframe counts; `execute:true` + `fromTick`/`toTick` safely writes the scene In/Out range (backup + re-parse verification). **It does not encode/render** — MP4 output is still produced by in-game Flashback Export |
+| `mc_replay_export` | Build a Flashback video export plan from an editor state: scene, export tick range, duration/frame estimate, resolution/fps/container/codec from Flashback config, suggested output path and CAMERA keyframe counts; `execute:true` + `fromTick`/`toTick` safely writes the scene In/Out range (backup + re-parse verification). **It does not encode/render** — actual MP4 is produced by the bundled `scripts/export-mp4.mjs` / `export-wizard.mjs` via the FlashbackMCP bridge (see "MP4 export") |
 
 **Embedded skill**: the plugin registers a `mc-replay` skill (an operating
 manual) automatically. Once loaded, the agent follows the standard workflow
