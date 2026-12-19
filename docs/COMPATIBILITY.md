@@ -174,6 +174,70 @@ launch script.
   (`VersionName`, e.g. `26.2`) so an unrelated Minecraft version window is not
   mistaken for the target instance.
 
+### Self-contained portable bundle (built and tested 2026-12-19)
+
+`D:\DSH\mc-replay-portable\` is a standalone, movable bundle (~1.28 GB, outside
+this git repo): `.minecraft` + `runtime\java-runtime-epsilon` + `exports` +
+`.setup` (build metadata/scripts) + `README.md`. The launch scripts live in the
+version directory: `launch-offline.cmd` (wrapper) and `launch-offline.ps1`.
+
+- **Fresh download:** `version_manifest_v2.json` and `26.2.json` from BMCLAPI
+  (`https://bmclapi.bangbang93.com`); manifest entry SHA1
+  `fee09fdb…` equals the official `piston-meta` JSON. Fresh 26.2 metadata uses
+  asset index `5c8c41…` (586,566 bytes, 5059 objects, 462.25 MiB), not the
+  older local `4050…` index. Fabric 0.19.3 profile came from BMCLAPI
+  `fabric-meta`.
+- **Merged profile:** fresh vanilla 26.2 JSON (131 libraries, including updated
+  `org.lwjgl:lwjgl-freetype:3.4.1-mojang-2.15.0.3`) + 7 Fabric libraries =
+  138 libraries in `26.2-Fabric_0.19.3.json`; Windows classpath = 95 allowed
+  libraries + the 39,193,383-byte client jar = 96 entries.
+- **Mirrors used:** client jar from `bmclapi2.bangbang93.com`; libraries and
+  assets from BMCLAPI-compatible `bsmirror.hkmc.online` (MC光速镜像源), with
+  `bmclapi2`/official fallbacks. The bsmirror TLS certificate is expired, so the
+  downloader uses unverified TLS but verifies **every** file against its SHA1.
+  Download counts/sizes: 138/138 libraries, 5059/5059 assets, client; final
+  hash verification found **0 missing, 0 mismatched**. `client` failure caused
+  by slow BMCLAPI endpoint was avoided by using bmclapi2.
+- **Copied content:** existing Java runtime (100 MB), 100 instance mods,
+  `config`, options, `CustomSkinLoader`, sample replay
+  `acceptance-trim-26.2-0-6000.zip` (+ `2026-10-05T13_01_12.zip`) and editor
+  state. Portable `options.txt` is set to `preferredGraphicsBackend:"opengl"`,
+  Flashback default export path points to the bundle's `exports`.
+- **Mod adjustments for reliable offline replay export:**
+  - Essential (2 jars + `essential/` loader data) moved to `disabled-mods/`:
+    its loader update prompt (`Updating Essential...` / Update Now / Skip
+    Update) blocked the next offline launch. Setting
+    `essential-loader.properties autoUpdate=off` did not remove the prompt.
+  - Xaero world map / minimap / XaeroPlus (3 jars) moved to `disabled-mods/`:
+    after Essential was removed, opening the replay threw
+    `IllegalStateException: Registry is not frozen yet!` at
+    `xaero.lib.common.config.channel.register.ConfigChannelRegistry.iterator`
+    during `CommonEvents.serverStarting`. With both sets disabled the wizard
+    flow exports successfully.
+- **Relative launch script:** `launch-offline.cmd` → `launch-offline.ps1`.
+  `GAME_DIR=$PSScriptRoot`; `McHome=..\..`; classpath entries are resolved from
+  `McHome`; natives/assets are in-bundle; Java defaults to
+  `..\..\..\runtime\java-runtime-epsilon\bin\java.exe` (no absolute path).
+  Override Java with a positional first argument / `-Java` / `MC_REPLAY_JAVA`
+  (the wizard's new `--java <exe>` sets `MC_REPLAY_JAVA` for the helper). The
+  account is offline `test` with a dummy UUID/token; Realms 401/JWT logs are
+  expected and non-blocking.
+- **Verified launch:** portable script through `launch-pcl.ps1 -LaunchScript`:
+  exit 0 in 44.9 s (first run with all mods) and 38.3 s after disabling
+  Essential; bridge then reached `state=menu`. Process audit confirmed
+  `--gameDir`, `--assetsDir` and all classpath entries pointed into
+  `D:\DSH\mc-replay-portable\...` (not the old instance); log reported
+  OpenGL backend, Flashback 0.43.4 and FlashbackMCP 1.0.0.
+- **Verified export from the portable bundle:**
+  - Direct `scripts/export-mp4.mjs` smoke run (before disabling the two mod
+    sets): `exports\portable-smoke.mp4`, 640x360@30, ticks 1211..1241, H.264
+    + MP3, 712,318 bytes, exit 0.
+  - Full **agent auto-detect path** after disabling Essential + Xaero:
+    `export-wizard.mjs --game-dir <portable version dir>` found
+    `launch-offline.cmd`, launched it via the helper, waited for the bridge,
+    opened the replay and exported ticks 1211..1241 at 640x360@30 →
+    `exports\wizard-portable-auto.mp4`, 712,096 bytes, exit 0.
+
 Run the same checks on any recording:
 
 ```powershell

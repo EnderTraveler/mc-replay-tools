@@ -40,6 +40,8 @@ function usage() {
   --launch-script <bat>  Run an exported launcher script (.bat/.cmd) instead of PCL UI
                      automation. Works with any launcher that can export a launch script.
                      Exported scripts may contain your account access token: keep private.
+  --java <exe>       Java executable for a launch script (sets MC_REPLAY_JAVA).
+                     Optional: the portable bundle defaults to its bundled runtime.
   --width <N>        Video width (default 1920)
   --height <N>       Video height (default 1080)
   --fps <N>          Frame rate (default 60)
@@ -55,6 +57,7 @@ function parseOptions(argv) {
     gameDir: DEFAULT_GAME_DIR,
     pclPath: process.env.PCL_EXE || null,
     launchScript: process.env.MC_REPLAY_LAUNCH_SCRIPT || null,
+    javaPath: process.env.MC_REPLAY_JAVA || null,
     width: 1920,
     height: 1080,
     fps: 60,
@@ -74,6 +77,7 @@ function parseOptions(argv) {
       case '--game-dir': opts.gameDir = resolve(value()); break;
       case '--pcl-path': opts.pclPath = value(); break;
       case '--launch-script': opts.launchScript = resolve(value()); break;
+      case '--java': opts.javaPath = resolve(value()); break;
       case '--width': opts.width = Number(value()); break;
       case '--height': opts.height = Number(value()); break;
       case '--fps': case '--framerate': opts.fps = Number(value()); break;
@@ -300,14 +304,19 @@ async function main() {
     try { status = await flashbackStatus({ timeoutMs: 2500 }); } catch { /* not running */ }
     if (!status) {
       if (!opts.autoLaunch) { console.error('FlashbackMCP bridge 不可用，且已指定 --no-launch。请先启动游戏。'); process.exitCode = 1; return; }
+      let launchScript = opts.launchScript;
+      if (!launchScript && !opts.pclPath) {
+        const portableScript = join(opts.gameDir, 'launch-offline.cmd');
+        if (existsSync(portableScript)) launchScript = portableScript;
+      }
       let launcherArgs;
-      if (opts.launchScript) {
-        if (!existsSync(opts.launchScript)) {
-          console.error(`启动脚本不存在: ${opts.launchScript}`);
+      if (launchScript) {
+        if (!existsSync(launchScript)) {
+          console.error(`启动脚本不存在: ${launchScript}`);
           process.exitCode = 1; return;
         }
-        console.log(`游戏未运行，使用启动脚本启动 Minecraft: ${opts.launchScript}`);
-        launcherArgs = ['-LaunchScript', opts.launchScript, '-VersionName', basename(opts.gameDir)];
+        console.log(`游戏未运行，使用启动脚本启动 Minecraft: ${launchScript}`);
+        launcherArgs = ['-LaunchScript', launchScript, '-VersionName', basename(opts.gameDir)];
       } else {
         const launcherPath = pickLauncher(opts);
         if (!existsSync(launcherPath)) {
@@ -320,7 +329,7 @@ async function main() {
       const launch = spawnSync('powershell.exe', [
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(HERE, 'launch-pcl.ps1'),
         ...launcherArgs, '-TimeoutSeconds', '300',
-      ], { stdio: 'inherit' });
+      ], { stdio: 'inherit', env: { ...process.env, ...(opts.javaPath ? { MC_REPLAY_JAVA: opts.javaPath } : {}) } });
       if (launch.status !== 0) { console.error(`自动启动失败（退出码 ${launch.status}）`); process.exitCode = launch.status || 1; return; }
       const deadline = Date.now() + 6 * 60_000;
       process.stdout.write('等待 FlashbackMCP bridge');

@@ -257,6 +257,22 @@ node scripts/export-wizard.mjs --launch-script "C:\Users\you\Desktop\启动 26.2
 已用 PCL 导出的 `启动 26.2-Fabric_0.19.3.bat` 实测：脚本启动 26.2 成功，bridge 随后到达 `state=menu`。当前这份已换成离线用户名 `test` 的版本（dummy token，无真实凭据），可以安全用于本机自动化；但它仍包含本机绝对路径和 Java 路径，不能直接拿到别的电脑使用，别人应在自己的启动器里导出一份。
 注意：这类脚本通常内嵌账号 `accessToken`（凭据），不要发给别人、不要提交到仓库；令牌过期后从启动器重新导出即可。向导也能通过环境变量 `MC_REPLAY_LAUNCH_SCRIPT` 读取脚本路径。
 
+### 自包含便携包（本机已构建）
+
+本机已在仓库外构建了一个可整体移动的离线包：`D:\DSH\mc-replay-portable\`（约 1.28 GB，**不提交 git**）。
+目录内自带 Java 25 运行时、独立 `.minecraft`、Fabric 0.19.3、138 个 libraries、5059 个 assets（共约 462 MB）以及 mods/config 和示例回放；下载自 BMCLAPI / BMCLAPI 兼容的国内镜像 **MC光速镜像源**，client / libraries / assets 的 SHA1 全部校验通过。
+
+版本目录里的 `launch-offline.cmd` 使用纯相对路径定位游戏、libraries、assets、natives 和自带 Java，**不含本机绝对路径**，可以传 Java 覆盖：
+
+```powershell
+node scripts/export-wizard.mjs --game-dir "D:\DSH\mc-replay-portable\.minecraft\versions\26.2-Fabric_0.19.3"
+node scripts/export-wizard.mjs --game-dir "D:\DSH\mc-replay-portable\.minecraft\versions\26.2-Fabric_0.19.3" --java "C:\path\to\java.exe"
+```
+
+向导发现版本目录有 `launch-offline.cmd` 时会自动使用它，不再走 PCL 界面自动化。
+便携包内已将 Essential（离线启动会弹更新阻塞）和 Xaero 三件套（打开回放触发 `Registry is not frozen yet!`）移到 `disabled-mods\`，`options.txt` 用 OpenGL 后端；实测向导自动启动 → 打开回放 → 导出短 MP4（712,096 字节）成功。
+详情、下载来源与校验结果见 `D:\DSH\mc-replay-portable\README.md`；构建脚本与元数据在包内 `.setup\`。
+
 > 环境提醒：本机 Minecraft 26.2 默认 Vulkan 后端时，Sodium 的 Vulkan 渲染路径会让 Flashback 导出崩溃
 > （`Cannot wait on a fence for the current submit`）；在 `options.txt` 把
 > `preferredGraphicsBackend` 改为 `"opengl"` 后导出正常（旧配置已备份为 `options.txt.backup-20261217-vulkan`）。

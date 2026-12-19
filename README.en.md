@@ -252,6 +252,21 @@ paths and Java runtime are still machine-specific, so other users must export th
 embed the account `accessToken` (a credential): do not share or commit them; export a fresh one if it expires.
 The path can also be supplied through the `MC_REPLAY_LAUNCH_SCRIPT` environment variable.
 
+**Self-contained portable bundle (built locally):** `D:\DSH\mc-replay-portable\` (about 1.28 GB, not tracked in git)
+contains its own Java 25 runtime, `.minecraft` with Fabric 0.19.3, 138 libraries, 5059 assets (about 462 MB), mods/config
+and sample replays. MC 26.2 metadata, client, libraries and assets were downloaded from BMCLAPI and the BMCLAPI-compatible
+domestic mirror MC Light Speed Mirror (bsmirror.hkmc.online); client/libraries/assets SHA1 checks all pass. The version
+directory has `launch-offline.cmd`, which resolves everything relatively (no machine-specific absolute paths) and can use
+`--java` to override Java. The wizard auto-detects that script from `--game-dir`:
+
+```powershell
+node scripts/export-wizard.mjs --game-dir "D:\DSH\mc-replay-portable\.minecraft\versions\26.2-Fabric_0.19.3"
+```
+
+Essential (offline update prompt) and the three Xaero mods (replay-open registry error) are moved to `disabled-mods\`;
+`options.txt` uses the OpenGL backend. The wizard auto-detection path was tested end to end (auto-launch → open replay →
+short MP4 export, 712,096 bytes). See `D:\DSH\mc-replay-portable\README.md` and `.setup\` for sources/checks/build scripts.
+
 > Environment note: on this machine Minecraft 26.2's default Vulkan backend + Sodium crashed inside Flashback export
 > (`Cannot wait on a fence for the current submit`). Setting `preferredGraphicsBackend:"opengl"` in `options.txt`
 > fixed it (old config backed up as `options.txt.backup-20261217-vulkan`).
