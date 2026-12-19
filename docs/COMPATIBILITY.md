@@ -152,19 +152,24 @@ The wizard/helper also accepts a launch script exported by the launcher:
 This bypasses PCL UI automation and works with any launcher that can export a
 launch script.
 
-- Inspected the user-supplied PCL script `启动 26.2-Fabric_0.19.3.bat`
+- Inspected a user-supplied PCL script `启动 26.2-Fabric_0.19.3.bat`
   (`-Dminecraft.launcher.version=408`): its Java path, 96 classpath entries,
   assets, gameDir and natives folder all exist; the command targets
   `26.2-Fabric_0.19.3` with the expected modpack native dir.
-- It embeds a 1084-character access token (identical to PCL's
-  `LatestLaunch.bat` export). Treat the script as a credential: do not copy,
-  print, publish or commit it; tokens expire, so re-export after a failed login.
-- Actual launch test via the new helper branch (`launch-pcl.ps1 -LaunchScript
-  "...\\启动 26.2-Fabric_0.19.3.bat" -VersionName 26.2-Fabric_0.19.3`): the
-  script started MC 26.2 (pid 22696, window `Minecraft* 26.2`); the helper
-  reported the running game and exited 0 after 46.2 s. The FlashbackMCP bridge
-  then came up at `state=menu` with
-  `gameDir=D:\\mc\\.minecraft\\versions\\26.2-Fabric_0.19.3`.
+- The original online PCL export embedded a real 1084-character access token
+  (identical to `D:\\mc\\PCL\\LatestLaunch.bat`). Treat such exports as
+  credentials: do not copy/print/publish/commit; tokens expire.
+- The Desktop script was then replaced (mtime 16:44:58, size 10,312) with an
+  **offline test-user** script: `--username test`, dummy UUID and dummy
+  32-character accessToken (no JWT). It is safe to run for local automation,
+  though its absolute paths and Java runtime are still machine-specific.
+- Actual launch test via the new helper branch on the offline script
+  (`launch-pcl.ps1 -LaunchScript "...\\启动 26.2-Fabric_0.19.3.bat"
+  -VersionName 26.2-Fabric_0.19.3`): the script started MC 26.2 (pid 10064,
+  window `Minecraft* 26.2`); the helper reported the running game and exited 0
+  after 42.6 s. The FlashbackMCP bridge came up at `state=menu` with
+  `gameDir=D:\\mc\\.minecraft\\versions\\26.2-Fabric_0.19.3`. The offline dummy
+  token only causes a non-blocking Realms JWT parse warning in the log.
 - The helper now matches the game window against the target major version
   (`VersionName`, e.g. `26.2`) so an unrelated Minecraft version window is not
   mistaken for the target instance.

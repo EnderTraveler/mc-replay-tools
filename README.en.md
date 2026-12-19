@@ -246,7 +246,9 @@ The launcher must have the same instance selected as the wizard's `--game-dir` b
 node scripts/export-wizard.mjs --launch-script "C:\Users\you\Desktop\启动 26.2-Fabric_0.19.3.bat"
 ```
 
-Tested with a PCL-exported script: it launched MC 26.2 and the bridge came up at `state=menu`. These scripts usually
+Tested with a PCL-exported script: it launched MC 26.2 and the bridge came up at `state=menu`. The current Desktop copy
+uses offline username `test` with a dummy token (no real credential), so it is safe for local automation; its absolute
+paths and Java runtime are still machine-specific, so other users must export their own from their launcher. These scripts usually
 embed the account `accessToken` (a credential): do not share or commit them; export a fresh one if it expires.
 The path can also be supplied through the `MC_REPLAY_LAUNCH_SCRIPT` environment variable.
 

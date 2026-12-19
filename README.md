@@ -254,7 +254,7 @@ node scripts/export-wizard.mjs --pcl-path "D:\mc\PCL2_CE_Release_x64.exe"
 node scripts/export-wizard.mjs --launch-script "C:\Users\you\Desktop\启动 26.2-Fabric_0.19.3.bat"
 ```
 
-已用 PCL 导出的 `启动 26.2-Fabric_0.19.3.bat` 实测：脚本启动 26.2 成功，bridge 随后到达 `state=menu`。
+已用 PCL 导出的 `启动 26.2-Fabric_0.19.3.bat` 实测：脚本启动 26.2 成功，bridge 随后到达 `state=menu`。当前这份已换成离线用户名 `test` 的版本（dummy token，无真实凭据），可以安全用于本机自动化；但它仍包含本机绝对路径和 Java 路径，不能直接拿到别的电脑使用，别人应在自己的启动器里导出一份。
 注意：这类脚本通常内嵌账号 `accessToken`（凭据），不要发给别人、不要提交到仓库；令牌过期后从启动器重新导出即可。向导也能通过环境变量 `MC_REPLAY_LAUNCH_SCRIPT` 读取脚本路径。
 
 > 环境提醒：本机 Minecraft 26.2 默认 Vulkan 后端时，Sodium 的 Vulkan 渲染路径会让 Flashback 导出崩溃
