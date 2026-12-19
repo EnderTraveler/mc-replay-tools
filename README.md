@@ -34,8 +34,7 @@ including real MP4 rendering through FlashbackMCP.
 
 外加一个 Web 面板：时间轴拖选区间、裁剪预演、导出。
 
-> **为什么是无损的？** Flashback 每个 chunk 开头都带完整世界快照
-> （区块 + 实体 + 配置包），所以按 chunk 边界切割 = 天然安全的切点。
+> **为什么是无损的？** Flashback 按 chunk 保存完整状态，按 chunk 边界切割不会破坏可播放性；
 > 保留的 chunk 直接搬运原始压缩字节，不重新压缩——画质零损失。
 
 **格式范围**：Flashback（`.zip` / `.flashback`）。裁剪、拼接、marker、镜头关键帧和 MP4 导出均围绕 Flashback 设计；其它录像格式不在当前支持范围内。
@@ -113,7 +112,7 @@ skill 随插件自动注册，无需单独安装。
 | 测试 | 结果 |
 |---|---|
 | Flashback 0.50.0 / MC 26.3，150.7 分钟录像 | 31 chunks 全部解析成功 |
-| 完整性校验 | Σ(chunk next_tick) = 180,860 = `metadata.total_ticks` 精确相等 |
+| 完整性校验 | 逐 chunk 统计的 tick 总数 = 180,860，与录像声明的总时长精确相等 |
 | 裁剪 12000–24000 ticks | 141.7 MB → 23.0 MB（×0.16），395 ms，产物重解析 2 chunks / 12,000 ticks 精确吻合 |
 | Marker 处理 | 区间内 marker 平移到新时间轴，区间外剔除，逐项验证 |
 | 全范围裁剪往返 | ratio = 1.000 |
@@ -125,7 +124,7 @@ skill 随插件自动注册，无需单独安装。
 index.js        Host 侧：10 个 agent 工具 + REST API（/api/mc-replay/*）
 client.js       Web 面板：时间轴拖选 / 预演 / 导出（React, 零构建）
 lib/zip.js      自研 ZIP 读写器：按需读取条目字节（不整包读入内存）+ 原样搬运压缩字节 + CRC32 读写校验
-lib/flashback.js chunk 二进制解析：magic / 动作表 / 快照 / 动作流游标
+lib/flashback.js Flashback chunk 解析：动作流读取与游标
 lib/replay.js   统一门面：格式探测、Flashback 分析、缓存
 lib/trim.js     裁剪引擎：chunk 对齐计划 + marker 重映射 + metadata 重写
 lib/markers.js  marker 增删改：schema 校验 + 备份 + 重解析验证

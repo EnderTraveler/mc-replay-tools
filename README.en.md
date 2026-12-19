@@ -35,10 +35,8 @@ A DSH plugin whose main line is letting a conversational AI agent **edit Flashba
 
 Plus a Web panel: drag-select a range on the timeline, preview the cut, export.
 
-> **Why lossless?** Every Flashback chunk starts with a full world snapshot
-> (level chunks + entities + configuration packets), so a chunk-boundary cut
-> is an inherently safe cut point. Retained chunks are copied verbatim —
-> no recompression, zero quality loss.
+> **Why lossless?** Flashback stores a complete state at each chunk boundary, so chunk-aligned cuts
+> remain playable. Retained chunks are copied verbatim — no recompression, zero quality loss.
 
 **Format scope**: Flashback (`.zip` / `.flashback`). Trimming, splicing, markers, camera keyframes and MP4 export are designed around Flashback; other recording formats are not currently supported.
 
@@ -117,7 +115,7 @@ Settings → **MC Replay**:
 | Test | Result |
 |---|---|
 | Flashback 0.50.0 / MC 26.3, 150.7-minute recording | all 31 chunks parsed |
-| Integrity check | Σ(chunk next_tick) = 180,860 = `metadata.total_ticks`, exact |
+| Integrity check | summed per-chunk tick counts = 180,860 = declared total duration, exact |
 | Trim ticks 12000–24000 | 141.7 MB → 23.0 MB (×0.16) in 395 ms; output re-parses to exactly 2 chunks / 12,000 ticks |
 | Marker handling | in-range markers re-based onto the new timeline, out-of-range dropped — verified item by item |
 | Full-range trim round-trip | ratio = 1.000 |
@@ -129,7 +127,7 @@ Settings → **MC Replay**:
 index.js        Host side: 10 agent tools + REST API (/api/mc-replay/*)
 client.js       Web panel: drag-select timeline / preview / export (React, no build step)
 lib/zip.js      Hand-rolled ZIP reader/writer: on-demand entry reads (no whole-archive buffering), verbatim raw copies, CRC32
-lib/flashback.js  chunk binary parser: magic / action table / snapshot / action cursor
+lib/flashback.js  Flashback chunk parser: action-stream reader and cursor
 lib/replay.js   Unified facade: format detection, Flashback analysis, caching
 lib/trim.js     Trim engine: chunk-aligned plan + marker remapping + metadata rewrite
 lib/markers.js  Marker CRUD: schema validation + backup + re-parse verification
