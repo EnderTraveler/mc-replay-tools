@@ -123,47 +123,6 @@ Settings → **MC Replay**:
 | Full-range trim round-trip | ratio = 1.000 |
 | Trimmed file opened in-game | MC 26.2 / Flashback 0.43.1: `acceptance-trim-26.2-0-6000.zip` loaded without error after accepting the registry-mismatch notice (tested 2026-12-17) |
 
-## Format reference (reverse-engineered, free to use)
-
-Read from the Flashback source and verified byte-by-byte against real recordings:
-
-### Flashback `.zip` layout
-
-```
-metadata.json                  uuid / name / total_ticks / markers / chunks{...} / modVersions
-c0.flashback … cN.flashback    one chunk per recording segment
-icon.png                       thumbnail
-level_chunk_cache              block cache for offline viewing
-level_chunk_caches/<n>         split block caches
-```
-
-The `chunks` table maps each chunk name to `{duration, forcePlaySnapshot}`;
-Σ(per-chunk `next_tick` counts) must equal `total_ticks` — the embedded
-skill has the agent verify that equality after a full scan.
-
-### Chunk binary (`com.moulberry.flashback.io.ReplayWriter`)
-
-```
-int32   magic 0xD780E884
-varint  actionCount
-actionCount × Identifier        (varint length + UTF-8)
-int32   snapshotSize
-snapshotSize bytes              snapshot section: initial world state
-...     action stream: varint actionId, int32 byteLength, byteLength bytes
-```
-
-All integers **big-endian**; varints are LEB128. The action table is
-self-describing — an unknown future action fails loudly instead of
-misparsing. Actions observed in the wild: `next_tick`, `game_packet`,
-`move_entities`, `level_chunk_cached`, `accurate_player_position_optional`,
-`real_time_clock_optional`, `pov_changes_optional`.
-
-### Design boundary: chunk-aligned editing for Flashback
-
-Flashback chunks start with a full world snapshot, so chunk-aligned cuts are naturally lossless.
-Trimming, splicing and marker remapping work on chunk boundaries; unsupported inputs fail explicitly
-instead of producing a file the game cannot open.
-
 ## Architecture
 
 ```

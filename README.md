@@ -119,44 +119,6 @@ skill 随插件自动注册，无需单独安装。
 | 全范围裁剪往返 | ratio = 1.000 |
 | 游戏内打开裁剪产物 | MC 26.2 / Flashback 0.43.1：`acceptance-trim-26.2-0-6000.zip` 接受注册表不一致提示后加载无报错（2026-12-17 实测） |
 
-## 格式文档（逆向所得，欢迎引用）
-
-以下内容来自阅读 Flashback 源码并用真实录像逐字节验证：
-
-### Flashback `.zip` 布局
-
-```
-metadata.json                  uuid / name / total_ticks / markers / chunks{...} / modVersions
-c0.flashback … cN.flashback    每段录像一个 chunk
-icon.png                       缩略图
-level_chunk_cache              方块缓存（离线观看用）
-level_chunk_caches/<n>         分片方块缓存
-```
-
-`chunks` 表把每个 chunk 映射到 `{duration, forcePlaySnapshot}`；
-Σ(每 chunk 的 `next_tick` 数) 必须等于 `total_ticks`——内置 skill 要求 Agent 在完整扫描后核对两者是否相等。
-
-### chunk 二进制（`com.moulberry.flashback.io.ReplayWriter`）
-
-```
-int32   magic 0xD780E884
-varint  actionCount
-actionCount × Identifier        (varint 长度 + UTF-8)
-int32   snapshotSize
-snapshotSize 字节                快照段：世界初始状态
-...     动作流: varint actionId, int32 byteLength, byteLength 字节
-```
-
-所有整数**大端**；varint 为 LEB128。动作表自描述——遇到未知的未来动作会
-显式报错而不是静默错解。实测动作包括 `next_tick`、`game_packet`、
-`move_entities`、`level_chunk_cached`、`accurate_player_position_optional`、
-`real_time_clock_optional`、`pov_changes_optional`。
-
-### 设计边界：裁剪按 Flashback chunk 对齐
-
-Flashback chunk 开头带完整世界快照 → chunk 对齐切割天然无损。裁剪、拼接和 marker 重映射都按 chunk 边界工作；
-对不支持的输入会显式报错，不产出游戏打不开的文件。
-
 ## 架构
 
 ```
