@@ -4,11 +4,16 @@
 
 | DSH version | Status | Evidence |
 |---|---|---|
-| `0.3.0-rc.3` | ✅ installed and live-verified in the `desktop` profile | `plugin_manager install_bundle` applied; all 10 `mc_replay_*` tools registered; `settings.section` occupant `mc-replay-tools` active; skill `mc-replay` loaded; live find/inspect/chunk/trim/marker/splice/blocks/events/export calls succeeded on synthetic + real inputs |
+| `0.4.0-rc.1` | ✅ installed and live-verified in the `desktop` profile | `plugin_manager set_bundle` on `@local/mc-replay-tools` applied; `list_plugins` shows `include:mc-replay-tools` active; all 10 `mc_replay_*` tools exposed to the agent; live `mc_replay_find`, `mc_replay_inspect` (fast) and `mc_replay_trim` preview calls succeeded; `settings.section` occupant `mc-replay-tools` active; `mc-replay` skill loaded; `node --test` 17/17 |
+| `0.3.0-rc.3` | ✅ previously verified (before the 0.4 upgrade) | earlier `install_bundle` run: all 10 `mc_replay_*` tools registered; `settings.section` occupant `mc-replay-tools` active; skill `mc-replay` loaded; live find/inspect/chunk/trim/marker/splice/blocks/events/export calls succeeded on synthetic + real inputs |
 
-`package.json` declares `engines.dsh: "^0.3.0-rc.3"` so older DSH releases are
-refused by the loader instead of failing at runtime. CI runs the dependency-free
-test suite on Node 20/22/24 (Linux + Windows); DSH itself is not started in CI.
+`package.json` declares `engines.dsh: "^0.4.0-rc.1"` so DSH releases outside
+that range (including the previously verified `0.3.0-rc.3`) are refused by the
+loader instead of failing at runtime. No DSH 0.4 upgrade-guide item applies to
+the plugin's uses of `ctx.tools.register`, `ctx.skills.register`, `ctx.webServer.register`,
+`settings.section` or the `slots`/`locale` client services; the only required
+change was the version requirement. CI runs the dependency-free test suite on
+Node 20/22/24 (Linux + Windows); DSH itself is not started in CI.
 
 ## Minecraft / Flashback
 

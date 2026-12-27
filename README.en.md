@@ -50,6 +50,8 @@ dsh plugin add <clone directory> --profile <your profile>
 # restart DSH
 ```
 
+The plugin requires DSH `0.4.0-rc.1` or a compatible `0.4.x` release (`engines.dsh: ^0.4.0-rc.1` in `package.json`).
+
 ### 2. Prepare a Flashback environment
 
 - **Existing Flashback setup**: make sure the instance has Flashback, Fabric API and FlashbackMCP, and that FlashbackMCP has been enabled once in-game (MCP menu). Put the `.zip` you want to edit somewhere accessible, then go to step 3.

@@ -49,6 +49,8 @@ dsh plugin add <clone 目录> --profile <你的 profile>
 # 重启 DSH
 ```
 
+插件要求 DSH `0.4.0-rc.1` 或兼容的 `0.4.x`（`package.json` 的 `engines.dsh: ^0.4.0-rc.1`）。
+
 ### 2. 准备 Flashback 环境
 
 - **已有 Flashback 环境**：确保实例里装了 Flashback、Fabric API、FlashbackMCP，并在游戏里启用过 FlashbackMCP（MCP 菜单里选一次）。准备好要剪的 `.zip` 文件，直接进入第 3 步。
